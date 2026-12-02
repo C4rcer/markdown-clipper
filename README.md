@@ -1,9 +1,10 @@
 # Excerpt: Markdown Web Clipper
 
 Firefox add-on (desktop) that turns the article you are reading, or just the
-text you selected, into clean Markdown. Copy it or save it as a `.md` file,
-with optional front matter so clips drop straight into Obsidian or another
-notes app. Free, every feature unlocked, no ads, no tracking, optional Ko-fi tip.
+text you selected, into clean Markdown. Copy it, save it as a `.md` file or
+send it to Obsidian as a new note, with optional front matter so clips arrive
+as notes with properties. Free, every feature unlocked, no ads, no tracking,
+optional Ko-fi tip.
 
 Why this one: MarkDownload has 11k daily users and a 4.9 star rating on AMO but
 has not been updated since 2022-09, and it asks for access to every website at
@@ -32,16 +33,67 @@ Desktop only: see [Android](#android).
 - **Copy or save**: the popup shows an editable preview with word and character
   counts. Save writes `<page title>.md`, with a name that is safe on Windows,
   macOS, Linux and in Obsidian links.
+- **Send to Obsidian**: a new note in your vault, named after the page. Vault
+  and folder are optional settings (empty: the vault Obsidian has open, and its
+  own "Default location for new notes"), and the note can be made without
+  opening it. See [Send to Obsidian](#send-to-obsidian).
 - **No popup needed**: right-click a page ("Clip page as Markdown") or a
   selection ("Clip selection as Markdown"), or press `Alt+Shift+M` (selection
-  if there is one, else the article). Options say whether those copy or save.
-  A small confirmation shows in the corner of the page for two seconds.
+  if there is one, else the article). Options say whether those copy, save or
+  send to Obsidian. A small confirmation shows in the corner of the page for
+  two seconds.
 - **Front matter**: off by default. A template you can edit, with `{title}`,
   `{url}`, `{date}`, `{time}`, `{datetime}`, `{author}`, `{site}`,
   `{description}`, `{published}`. Inside a `---` block, values with quotes,
   colons or `#` are quoted or escaped so the YAML stays valid.
 - **Options**: heading style (`#` or underlined), bullet (`-`, `*`, `+`), links
   inline or numbered references, keep images, start with the title as a heading.
+
+## Send to Obsidian
+
+Obsidian makes notes from `obsidian://new?...` addresses (its documentation:
+help.obsidian.md/uri, "Create note"). Excerpt does what the official Obsidian
+Web Clipper does (read in its source, `obsidian-note-creator.ts` and
+`obsidian-url.ts`): it puts the clip on the clipboard, then sets the address
+on the tab the clip came from with `tabs.update`, and Firefox hands it to the
+app registered for `obsidian:`. The page stays where it is.
+
+```
+obsidian://new?name=<title>&clipboard&content=<what to do if the clipboard was empty>
+obsidian://new?file=<folder>%2F<title>&vault=<vault>&silent=true&clipboard&content=...
+```
+
+- `clipboard` tells Obsidian to take the text from the clipboard, so a long
+  article does not have to fit in an address. `content` is what Obsidian
+  writes instead when it can not read the clipboard (its docs name Linux): a
+  line that says to paste with Ctrl+V. Only when the clipboard itself can not
+  be written does the text go into `content`.
+- `name` when no folder is set (Obsidian then uses its "Default location for
+  new notes"), `file` with the folder otherwise; the note name is the same as
+  the `.md` file Save writes. `silent` when "Open the new note" is off.
+- Folders are cleaned like file names: `/` or `\` between folders, no empty,
+  `.` or `..` parts, none of `< > : " | ? * # ^ [ ]`, 200 characters at most.
+- No new permission is needed.
+
+Measured in Firefox 147 (2026-12-02):
+
+- The first time, Firefox asks "Allow the extension Excerpt: Markdown Web
+  Clipper to open the obsidian link with Obsidian?" with an "Always allow this
+  extension to open obsidian links" box. Nothing reaches the app before that.
+  After "Always allow" it does not ask again.
+- With nothing registered for `obsidian:` (Obsidian not installed, or never
+  started), Firefox does nothing at all: no message, no error. So Excerpt says
+  it handed the clip to Obsidian, never that a note was made, and the popup
+  says what to check if nothing opened.
+- A 20,000-character address goes through Firefox to the app unchanged.
+- A stand-in program for the test can not be used: Firefox's handler store
+  keeps only a program's path, not its arguments. The E2E registers a web
+  handler instead, in its throwaway profile, that hands the address to the test
+  server (which answers `204 No Content`, so the page stays put as it does
+  with the real app).
+
+Not tried with the real Obsidian app: it is not installed on the build machine.
+The address follows Obsidian's documentation and the official clipper.
 
 ## Privacy and permissions
 
@@ -163,16 +215,19 @@ tools/release.py           build / lint / submit / status / contrib / screenshot
 
 Storage keys (`browser.storage.local`): `settings` (`headingStyle`, `bullet`,
 `linkStyle`, `images`, `titleHeading`, `frontMatter`, `frontMatterTemplate`,
-`quickAction`), `stats` (`clips`, for the milestone card after 25 and 250
-clips), `supportNudge`.
+`quickAction` (`copy`, `save` or `obsidian`), `obsidianVault`,
+`obsidianFolder`, `obsidianOpen`), `stats` (`clips`, for the milestone card
+after 25 and 250 clips), `supportNudge`. Settings are saved one change after
+another (`ExcerptSettings.save` queues them), so ticking a box right after
+typing a folder can not lose the folder.
 
 ## Develop and test
 
 ```powershell
 python tools/release.py lint                 # build + web-ext lint the zip (0 errors, 2 library warnings, 0 notices)
 python -m pip install selenium pillow        # once, ideally in a venv, for the tests
-python tests/e2e_firefox.py                  # 138 checks in headless Firefox, about 1 min
-python tests/e2e_firefox.py main             # one session only: main ask idle
+python tests/e2e_firefox.py                  # 181 checks in headless Firefox, about 2 min
+python tests/e2e_firefox.py main             # one session only: main ask idle obsidian
 python tests/screenshots.py                  # regenerate store screenshots
 ```
 
@@ -195,8 +250,12 @@ a title with quotes, colon and `#`); file names; frames from the same and
 another site; web components with open, closed and nested shadow trees; a 6000
 paragraph article through the shortcut; a strict CSP page; a sandboxed page; an
 empty page, a page of links, an SVG file and `about:addons`; the milestone
-card; Firefox's "always ask where to save"; and every action with the
-background page asleep first (as it usually is in real use).
+card; Firefox's "always ask where to save"; every action with the
+background page asleep first (as it usually is in real use); and Send to
+Obsidian from the popup, the menu and the shortcut (Firefox's first-time
+question and "Always allow", the exact address with and without vault, folder
+and "open the note", the clipboard, the edited text, the settings card, folder
+clean-up).
 
 Manual: `about:debugging#/runtime/this-firefox` → Load Temporary Add-on → `src/manifest.json`.
 
@@ -224,6 +283,10 @@ headings and no literal tags, the Ko-fi Contribute link is set, and the 3
 screenshots are on the listing at 1280x800 with their captions. The listing
 create waited about 5.8 hours on AMO's daily write limit, and the screenshot
 upload about 3 more hours.
+
+0.1.3 (Send to Obsidian) was submitted on 2026-12-02 with a new summary and
+description and new screenshots 1 and 2. AMO's own validation: 0 errors, the
+same 2 Readability warnings, 0 notices.
 
 ```powershell
 python tools/release.py status                              # review state

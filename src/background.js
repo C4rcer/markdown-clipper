@@ -91,7 +91,18 @@ function saveHere(fileName, text) {
 }
 
 /**
- * Clip without the popup and do what the settings say: copy, or save a file.
+ * Hand an obsidian:// address to Firefox in the tab the clip came from, as the
+ * official Obsidian Web Clipper does. The page stays where it is: Firefox passes
+ * the address to the app registered for it. The first time Firefox asks whether
+ * Excerpt may open obsidian links ("Always allow" is offered). With no Obsidian
+ * installed nothing happens at all, so the messages never claim a note was made.
+ */
+function openObsidian(tabId, url) {
+  return browser.tabs.update(tabId, { url });
+}
+
+/**
+ * Clip without the popup and do what the settings say: copy, save a file, or send it to Obsidian.
  * mode: "auto" (selection if there is one, else the article), "article" or "selection".
  */
 async function quickClip(tab, frameId, mode, fallbackText) {
@@ -106,7 +117,8 @@ async function quickClip(tab, frameId, mode, fallbackText) {
   })();
 
   let copied = false;
-  if (settings.quickAction === "copy") {
+  // Obsidian takes the clip from the clipboard too (see ExcerptSettings.obsidianUrl).
+  if (settings.quickAction === "copy" || settings.quickAction === "obsidian") {
     // Firefox lets this page write to the clipboard for about five seconds after
     // the click or shortcut. The write is started right away with a promise for
     // the text, so a long article that takes a while to convert still lands.
@@ -142,6 +154,16 @@ async function quickClip(tab, frameId, mode, fallbackText) {
       return;
     }
     say(tab.id, at, "Saved " + result.fileName, true);
+  } else if (settings.quickAction === "obsidian") {
+    if (!copied) copied = await call(tab.id, at, "copy", result.text).catch(() => false);
+    try {
+      // Without the clipboard the text itself goes into the address (fine for a short clip).
+      await openObsidian(tab.id, Settings.obsidianUrl(result.fileName, settings, copied ? undefined : result.text));
+    } catch {
+      say(tab.id, at, "Could not open Obsidian", false);
+      return;
+    }
+    say(tab.id, at, "Sent to Obsidian", true);
   } else {
     if (!copied) copied = await call(tab.id, at, "copy", result.text).catch(() => false);
     if (!copied) {
@@ -189,6 +211,11 @@ browser.runtime.onMessage.addListener((msg, sender) => {
       return Settings.load().then((settings) => clipTab(msg.tabId, 0, { mode: String(msg.mode || "auto"), settings }));
     case "excerpt:done":
       return countClip();
+    case "excerpt:obsidian": // from the popup, which has already put the clip on the clipboard
+      if (!Number.isInteger(msg.tabId) || typeof msg.url !== "string" || !msg.url.startsWith("obsidian://new?")) {
+        return Promise.resolve({ ok: false });
+      }
+      return openObsidian(msg.tabId, msg.url).then(() => ({ ok: true }), () => ({ ok: false }));
     default:
       return undefined;
   }

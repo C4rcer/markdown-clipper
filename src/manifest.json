@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Excerpt: Markdown Web Clipper",
   "short_name": "Excerpt",
-  "version": "0.1.2",
-  "description": "Clip an article or a selection to clean Markdown. Copy it or save a .md file, with optional front matter. Free, no ads.",
+  "version": "0.1.3",
+  "description": "Clip an article or a selection to clean Markdown. Copy it, save a .md file or send it to Obsidian. Free, no ads.",
   "browser_specific_settings": {
     "gecko": {
       "id": "excerpt-markdown-clipper@c4rcer",

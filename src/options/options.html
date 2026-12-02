@@ -53,12 +53,27 @@
       <p class="muted">Between the two <span class="mono">---</span> lines, a value with quotes or a colon in it is quoted for you, so the block stays valid.</p>
     </section>
 
+    <section class="card-block" id="obsidianCard">
+      <h2>Obsidian</h2>
+      <p class="muted">Send to Obsidian makes a new note of the clip in your vault. Excerpt puts the clip on your clipboard and asks Obsidian to take it from there, so long articles arrive whole.</p>
+      <div class="fields">
+        <label for="obsidianVault">Vault</label>
+        <input type="text" id="obsidianVault" placeholder="the vault Obsidian has open" spellcheck="false" autocomplete="off">
+        <label for="obsidianFolder">Folder</label>
+        <input type="text" id="obsidianFolder" placeholder="Obsidian's default location for new notes" spellcheck="false" autocomplete="off">
+      </div>
+      <label class="check"><input type="checkbox" id="obsidianOpen"> Open the new note in Obsidian</label>
+      <p class="muted" id="obsidianEg"></p>
+      <p class="muted">The first time, Firefox asks whether Excerpt may open Obsidian. Tick "Always allow" and it will not ask again. Obsidian needs to be installed and started once, so Firefox knows it.</p>
+    </section>
+
     <section class="card-block">
       <h2>Right-click menu and shortcut</h2>
       <p class="muted">Right-click a page or a selection and choose "Clip ... as Markdown", or press <kbd id="shortcut">not set</kbd>. With text selected, the shortcut clips the selection; otherwise the article.</p>
       <div class="choices" role="radiogroup" aria-label="What the menu and the shortcut do">
         <label class="choice"><input type="radio" name="quickAction" value="copy"><span class="choice-name">Copy</span><span class="choice-eg">The Markdown goes to the clipboard</span></label>
         <label class="choice"><input type="radio" name="quickAction" value="save"><span class="choice-name">Save</span><span class="choice-eg">A .md file named after the page goes to your downloads</span></label>
+        <label class="choice"><input type="radio" name="quickAction" value="obsidian"><span class="choice-name">Obsidian</span><span class="choice-eg">A new note in your Obsidian vault (the clip also lands on the clipboard)</span></label>
       </div>
       <p class="muted">To change the shortcut, open Firefox's Add-ons and themes page (Ctrl+Shift+A), click the gear at the top and choose "Manage Extension Shortcuts".</p>
     </section>

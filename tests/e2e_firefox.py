@@ -2,7 +2,7 @@
 
   python -m pip install selenium pillow      (once, ideally in a venv)
   python tools/release.py build
-  python tests/e2e_firefox.py [main] [ask] [idle]
+  python tests/e2e_firefox.py [main] [ask] [idle] [obsidian]
 
 Loads the built zip as a temporary add-on in throwaway profiles, serves
 tests/pages on 127.0.0.1:8961 and compares the Markdown that comes out with the
@@ -22,6 +22,8 @@ Sessions (all run when none is named):
   ask    Firefox set to "always ask where to save files" (the file picker is
          replaced by a stand-in that answers at once)
   idle   the background page asleep before every action, as it usually is
+  obsidian  Send to Obsidian, with a stand-in registered for obsidian:// links in the
+         throwaway profile (Obsidian is not installed on the test machine)
 """
 import datetime
 import os
@@ -29,6 +31,7 @@ import re
 import shutil
 import sys
 import time
+from urllib.parse import parse_qs, quote, urlparse
 
 from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.by import By
@@ -697,7 +700,156 @@ def session_idle(unpacked, srv):
         fx.quit()
 
 
-SESSIONS = {"main": session_main, "ask": session_ask, "idle": session_idle}
+def sent_links(srv):
+    """The obsidian:// links Firefox has handed to the stand-in for Obsidian, oldest first."""
+    return [parse_qs(urlparse(p).query).get("u", [""])[0] for p in srv.requests if p.startswith("/obsidian?")]
+
+
+def encode(text):
+    """JavaScript's encodeURIComponent."""
+    return quote(text, safe="!'()*-._~")
+
+
+def session_obsidian(unpacked, srv):
+    """Send to Obsidian. Obsidian is not installed on the test machine: a stand-in registered in
+    this throwaway profile receives the obsidian:// link instead (see Fx.stand_in_for_obsidian)."""
+    fx = Fx(unpacked)
+    d = fx.d
+    article = expected("article.md")
+    try:
+        check("obsidian: the stand-in is registered for obsidian links", fx.stand_in_for_obsidian(srv) is True)
+        fallback = fx.api("return ExcerptSettings.OBSIDIAN_FALLBACK;")
+        tail = "&clipboard&content=" + encode(fallback)
+        name = encode(TITLE)
+
+        # ---- the popup, the first time
+        fx.open(srv.url("article.html"))
+        grant(fx)
+        page_url = fx.d.current_url
+        fx.popup()
+        button = d.find_element(By.ID, "obsidian")
+        check("popup: a Send to Obsidian button next to Copy and Save", button.text == "Send to Obsidian" and button.is_enabled()
+              and [b.text for b in d.find_elements(By.CSS_SELECTOR, ".actions button")] == ["Copy Markdown", "Save .md file", "Send to Obsidian"],
+              [b.text for b in d.find_elements(By.CSS_SELECTOR, ".actions button")])
+        check("popup: the buttons stay on one line", d.execute_script(
+            "const b = [...document.querySelectorAll('.actions button')].map((x) => x.getBoundingClientRect());"
+            "return new Set(b.map((r) => Math.round(r.top))).size === 1 && b.every((r) => r.height < 44);"))
+        fx.clear_clipboard()
+        clips = fx.clips()
+        before = len(sent_links(srv))
+        fx.to_ext()
+        button.click()
+        prompt = wait(fx.prompt_text, 5) or ""
+        check("the first time, Firefox asks whether Excerpt may open the obsidian link, and offers Always allow",
+              "Allow the extension Excerpt: Markdown Web Clipper to open the obsidian link with Obsidian?" in prompt
+              and "Always allow this extension to open obsidian links" in prompt, prompt[:200])
+        check("nothing reaches Obsidian before the user allows it", len(sent_links(srv)) == before)
+        same("the clip is already on the clipboard", fx.copied(), article)
+        check("Open Link", fx.allow_prompt(always=True) == "Open Link")
+        link = wait(lambda: sent_links(srv)[before:] and sent_links(srv)[-1], 5)
+        check("Obsidian is asked for a new note named after the article, taking the text from the clipboard",
+              link == f"obsidian://new?name={name}{tail}", link)
+        check("the page stays where it was", fx.d.current_url == page_url, fx.d.current_url)
+        fx.to_ext()
+        check("popup: says it was sent, and what to check if nothing opened",
+              "Sent" in d.find_element(By.ID, "obsidian").text and "Sent to Obsidian" in d.find_element(By.ID, "toast").text
+              and d.find_element(By.ID, "obsidianNote").is_displayed()
+              and "Nothing opened? Obsidian needs to be installed and started once" in d.find_element(By.ID, "obsidianNote").text)
+        check("the clip is counted", wait(lambda: fx.clips() == clips + 1, 3), fx.clips())
+
+        # ---- vault, folder, not opened; and what the user edited is what goes
+        fx.settings(obsidianVault="My Notes", obsidianFolder="Web/Clippings", obsidianOpen=False)
+        fx.popup()
+        d.find_element(By.ID, "preview").send_keys(Keys.CONTROL, Keys.END)
+        d.find_element(By.ID, "preview").send_keys("My own note.")
+        fx.clear_clipboard()
+        before = len(sent_links(srv))
+        fx.to_ext()
+        d.find_element(By.ID, "obsidian").click()
+        link = wait(lambda: sent_links(srv)[before:] and sent_links(srv)[-1], 5)
+        check("after Always allow, Firefox does not ask again", fx.prompt_text() is None)
+        check("with a vault and a folder, and without opening the note",
+              link == f"obsidian://new?file={encode('Web/Clippings/' + TITLE)}&vault={encode('My Notes')}&silent=true{tail}", link)
+        same("the edited text is what goes", fx.copied(), article + "My own note.")
+
+        # ---- the right-click menu and the shortcut, set to send to Obsidian
+        fx.settings(quickAction="obsidian", obsidianVault="", obsidianFolder="", obsidianOpen=True)
+        fx.open(srv.url("article.html"))
+        fx.clear_clipboard()
+        clips = fx.clips()
+        before = len(sent_links(srv))
+        fx.menu_click("#intro", MENU_PAGE)
+        link = wait(lambda: sent_links(srv)[before:] and sent_links(srv)[-1], 6)
+        check("menu: Clip page sends the article to Obsidian", link == f"obsidian://new?name={name}{tail}", link)
+        same("menu: with the article on the clipboard", fx.copied(), article)
+        check("menu: the page says it was sent", wait(lambda: fx.toast() == "✓ Sent to Obsidian", 4),
+              (fx.toast() or "").encode("ascii", "replace").decode())
+        check("menu: the clip is counted", wait(lambda: fx.clips() == clips + 1, 3))
+        fx.select(SELECTIONS[3][1])
+        fx.clear_clipboard()
+        before = len(sent_links(srv))
+        fx.shortcut()
+        link = wait(lambda: sent_links(srv)[before:] and sent_links(srv)[-1], 6)
+        check("shortcut: the selection goes to Obsidian, in a note named after the page", link == f"obsidian://new?name={name}{tail}", link)
+        same("shortcut: with the selection on the clipboard", fx.copied(), SELECTIONS[3][2])
+        fx.select("")
+
+        # ---- the settings page
+        fx.to_ext()
+        d.get(f"{EXT}/options/options.html")
+        wait(lambda: d.find_element(By.ID, "obsidianEg").text, 3)
+        check("settings: the menu and shortcut can be set to Obsidian",
+              d.find_element(By.CSS_SELECTOR, 'input[name="quickAction"][value="obsidian"]').is_selected())
+        check("settings: an Obsidian card that says how it works and what Firefox asks the first time",
+              "puts the clip on your clipboard" in d.find_element(By.ID, "obsidianCard").text
+              and 'Tick "Always allow"' in d.find_element(By.ID, "obsidianCard").text)
+        check("settings: without a vault or folder, Obsidian's own choices are used",
+              d.find_element(By.ID, "obsidianEg").text == f'A clip of "{TITLE}" becomes the note {TITLE}.md in Obsidian\'s default location for '
+                                                         "new notes, in the vault Obsidian has open.", d.find_element(By.ID, "obsidianEg").text)
+        d.find_element(By.ID, "obsidianVault").send_keys("Research")
+        d.find_element(By.ID, "obsidianFolder").send_keys("/../Web\\Clips: #1/")
+        d.find_element(By.ID, "obsidianOpen").click()
+        stored = wait(lambda: (lambda s: s if s.get("obsidianFolder") == "Web/Clips 1" and s.get("obsidianOpen") is False else None)(
+            fx.store().get("settings") or {}), 4) or {}
+        check("settings: vault, folder and 'open the note' are saved, the folder cleaned up",
+              stored.get("obsidianVault") == "Research" and stored.get("obsidianFolder") == "Web/Clips 1", stored)
+        fx.to_ext()
+        d.find_element(By.ID, "obsidianVault").click()  # leave the folder box
+        check("settings: the folder box shows what was kept once you leave it",
+              wait(lambda: d.find_element(By.ID, "obsidianFolder").get_attribute("value") == "Web/Clips 1", 3),
+              d.find_element(By.ID, "obsidianFolder").get_attribute("value"))
+        check("settings: the example follows",
+              d.find_element(By.ID, "obsidianEg").text == f'A clip of "{TITLE}" becomes the note {TITLE}.md in the folder Web/Clips 1, in the vault "Research".',
+              d.find_element(By.ID, "obsidianEg").text)
+
+        # ---- the address itself, for cases the browser does not show
+        got = fx.api("""
+          const S = ExcerptSettings;
+          return {
+            noClipboard: S.obsidianUrl("A b.md", {}, "Text & more #1"),
+            folders: [" Clippings ", "a//b\\\\c", "..", "./x/.", "A[1]^b|c?", "x".repeat(300)].map(S.obsidianFolder),
+            junk: S.normalize({ quickAction: "teleport", obsidianVault: 7, obsidianFolder: null, obsidianOpen: "no" }),
+          };""")
+        got = got if isinstance(got, dict) else {}
+        check("without the clipboard the text itself goes in the address", got.get("noClipboard") == "obsidian://new?name=A%20b&content=Text%20%26%20more%20%231",
+              got.get("noClipboard"))
+        check("folders are cleaned: no empty, . or .. parts, no characters that break Obsidian links, 200 at most",
+              (got.get("folders") or [])[:5] == ["Clippings", "a/b/c", "", "x", "A 1 b c"] and len((got.get("folders") or [""] * 6)[5]) == 200,
+              got.get("folders"))
+        junk = got.get("junk") or {}
+        check("unknown values fall back to the defaults", junk.get("quickAction") == "copy" and junk.get("obsidianVault") == ""
+              and junk.get("obsidianFolder") == "" and junk.get("obsidianOpen") is True, junk)
+
+        # ---- nothing to send
+        fx.open(srv.url("empty.html"))
+        grant(fx)
+        fx.popup()
+        check("popup: nothing to clip, nothing to send", not d.find_element(By.ID, "obsidian").is_enabled())
+    finally:
+        fx.quit()
+
+
+SESSIONS = {"main": session_main, "ask": session_ask, "idle": session_idle, "obsidian": session_obsidian}
 
 
 def check_more_addons(api):

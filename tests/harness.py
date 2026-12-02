@@ -81,6 +81,12 @@ class Server:
 
             def do_GET(self):
                 outer.requests.append(self.path)
+                if self.path.startswith("/obsidian?"):
+                    # The stand-in for Obsidian (see Fx.stand_in_for_obsidian): nothing to show, so
+                    # the tab stays on its page, as it does when Firefox hands the link to the app.
+                    self.send_response(204)
+                    self.end_headers()
+                    return
                 if self.path.startswith("/big.html"):
                     body = big_page(int(self.path.split("n=")[1])).encode("utf-8")
                     self.send_response(200)
@@ -311,6 +317,52 @@ class Fx:
           cm.hidePopup();
           return arguments[0] ? !!item : labels;
         """, label)
+
+    # ---- Obsidian
+    def stand_in_for_obsidian(self, srv):
+        """Make Firefox hand obsidian:// links to the test server instead of an app, in this
+        throwaway profile only. Obsidian is not installed on the test machine, and a stand-in
+        program can not be used: Firefox keeps only its path, not its arguments."""
+        return self.chrome("""
+          const eps = Cc["@mozilla.org/uriloader/external-protocol-service;1"].getService(Ci.nsIExternalProtocolService);
+          const hs = Cc["@mozilla.org/uriloader/handler-service;1"].getService(Ci.nsIHandlerService);
+          const info = eps.getProtocolHandlerInfo("obsidian");
+          const app = Cc["@mozilla.org/uriloader/web-handler-app;1"].createInstance(Ci.nsIWebHandlerApp);
+          app.name = "Obsidian";
+          app.uriTemplate = arguments[0];
+          info.possibleApplicationHandlers.appendElement(app);
+          info.preferredApplicationHandler = app;
+          info.preferredAction = Ci.nsIHandlerInfo.useHelperApp;
+          info.alwaysAskBeforeHandling = false;
+          hs.store(info);
+          return hs.exists(info);
+        """, srv.url("obsidian?u=%s"))
+
+    def _prompt(self):
+        return """
+          for (const w of Services.wm.getEnumerator("navigator:browser")) {
+            for (const f of w.document.querySelectorAll("browser, iframe")) {
+              let u = "";
+              try { u = f.currentURI ? f.currentURI.spec : f.src; } catch (e) {}
+              if (/permissionDialog/.test(u) && f.contentDocument && f.contentDocument.querySelector("dialog")) return f.contentDocument;
+            }
+          }
+          return null;"""
+
+    def prompt_text(self):
+        """Text of Firefox's "allow this extension to open the link?" prompt, or None."""
+        return self.chrome("const doc = (() => {" + self._prompt() + "})();"
+                           "return doc ? doc.documentElement.textContent.replace(/\\s+/g, ' ').trim() : null;")
+
+    def allow_prompt(self, always=True):
+        """Tick "Always allow" and click Open Link. Firefox keeps that button disabled until its
+        window has had the focus for a moment (against tricked clicks); a headless window never
+        gets the focus, so the test enables it, then clicks it as a person would."""
+        return self.chrome("const doc = (() => {" + self._prompt() + "})();"
+                           "if (!doc) return 'no prompt';"
+                           "doc.getElementById('remember').checked = arguments[0];"
+                           "const b = doc.querySelector('dialog').getButton('accept');"
+                           "b.disabled = false; b.click(); return b.label;", always)
 
     # ---- the page
     def toast(self):

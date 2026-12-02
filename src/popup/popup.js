@@ -47,6 +47,7 @@ function render(hasSelection) {
   $("preview").readOnly = !ready;
   $("copy").disabled = !ready;
   $("save").disabled = !ready;
+  $("obsidian").disabled = !ready;
   $("file").textContent = ready ? fileName : "";
   showCount();
 }
@@ -69,6 +70,7 @@ function fail(error, hasSelection) {
 async function clip(want) {
   const mine = ++asking;
   $("error").hidden = true;
+  $("obsidianNote").hidden = true;
   let result;
   try {
     if (tabId == null) {
@@ -137,6 +139,38 @@ function save() {
   done();
 }
 
+/**
+ * A new note in Obsidian: the clip goes on the clipboard and the background
+ * hands Firefox an obsidian:// address that tells Obsidian to take it from
+ * there (ExcerptSettings.obsidianUrl). Firefox can not say whether Obsidian
+ * opened, so the popup says what it did, not that a note exists.
+ */
+async function sendToObsidian() {
+  const text = $("preview").value;
+  let onClipboard = true;
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    onClipboard = false; // then the text goes in the address itself
+  }
+  const settings = await Settings.load();
+  const url = Settings.obsidianUrl(fileName, settings, onClipboard ? undefined : text);
+  let res = null;
+  try {
+    res = await browser.runtime.sendMessage({ type: "excerpt:obsidian", tabId, url });
+  } catch {
+    res = null;
+  }
+  if (!res || !res.ok) {
+    toast("Could not open Obsidian", true);
+    return;
+  }
+  flash($("obsidian"), "✓ Sent");
+  toast("✓ Sent to Obsidian");
+  $("obsidianNote").hidden = false;
+  done();
+}
+
 // -------------------------------------------------------------------- wiring
 
 wireSupportLinks();
@@ -169,6 +203,7 @@ $("frontMatter").addEventListener("change", async (e) => {
 $("preview").addEventListener("input", showCount);
 $("copy").addEventListener("click", copy);
 $("save").addEventListener("click", save);
+$("obsidian").addEventListener("click", sendToObsidian);
 
 if (browser.commands) {
   browser.commands.getAll().then((all) => {

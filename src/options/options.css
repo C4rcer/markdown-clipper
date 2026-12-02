@@ -18,6 +18,10 @@ h3 { margin: 6px 0 0; font-size: 13px; font-weight: 650; }
 .choice-eg { color: var(--muted); font-size: 13px; }
 .card-block .check { margin-top: 4px; white-space: normal; }
 #template { width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg); color: var(--fg); font-size: 12.5px; line-height: 1.5; resize: vertical; }
+.fields { display: grid; grid-template-columns: max-content 1fr; align-items: center; gap: 8px 12px; }
+.fields label { font-weight: 650; }
+.fields input { width: 100%; min-width: 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--fg); font-size: 13.5px; }
+.fields input::placeholder { color: var(--muted); }
 .placeholders { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin: 0; font-size: 13px; }
 .placeholders dt { font-family: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace; font-size: 12.5px; }
 .placeholders dd { margin: 0; color: var(--muted); }

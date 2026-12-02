@@ -41,7 +41,7 @@ button:focus-visible, a:focus-visible, textarea:focus-visible, input:focus-visib
 
 .actions { display: flex; gap: 8px; }
 .primary, .secondary {
-  flex: 1; padding: 9px 12px; border-radius: 10px; font-weight: 650; font-size: 13.5px; cursor: pointer;
+  flex: 1 1 0; min-width: 0; padding: 9px 8px; border-radius: 10px; font-weight: 650; font-size: 13.5px; cursor: pointer; white-space: nowrap;
 }
 .primary { border: 0; background: var(--accent); color: var(--accent-fg); }
 .secondary { border: 1px solid var(--border); background: var(--bg); color: var(--fg); }
