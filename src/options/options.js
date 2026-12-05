@@ -5,7 +5,8 @@ const Settings = globalThis.ExcerptSettings;
 const $ = (id) => document.getElementById(id);
 const RADIOS = ["headingStyle", "bullet", "linkStyle", "quickAction"];
 const CHECKS = ["images", "titleHeading", "frontMatter", "obsidianOpen"];
-const TEXTS = ["obsidianVault", "obsidianFolder"]; // saved while typing, shown cleaned up once left
+const TEXTS = ["obsidianVault", "obsidianFolder", "saveFolder"]; // saved while typing, shown cleaned up once left
+const DOWNLOADS = { permissions: ["downloads"] };
 const EXAMPLE_TITLE = "How Tidal Clocks Work";
 let saveTimer = 0;
 const textTimers = {};
@@ -17,8 +18,34 @@ function showObsidianExample(settings) {
   $("obsidianEg").textContent = `A clip of "${EXAMPLE_TITLE}" becomes the note ${EXAMPLE_TITLE}.md in ${where}, in ${vault}.`;
 }
 
+/** May Excerpt download files? Asked for when "Save a clip's images" is ticked; Firefox's own add-ons page can take it back. */
+async function mayDownload() {
+  try {
+    return await browser.permissions.contains(DOWNLOADS);
+  } catch {
+    return false;
+  }
+}
+
+function showSaveExample(settings, on) {
+  const where = settings.saveFolder ? `the folder ${settings.saveFolder} in your downloads` : "your downloads folder";
+  $("saveEg").textContent = on
+    ? `A clip of "${EXAMPLE_TITLE}" is saved as ${EXAMPLE_TITLE}.md in ${where}, with its pictures in the folder ${EXAMPLE_TITLE}.assets next to it.`
+    : "Off: Save writes the note alone, where Firefox puts your downloads, and its pictures stay on the web.";
+  const note = on && !settings.images ? 'Clips have no pictures at the moment: "Keep images" is off under Markdown style.' : "";
+  if (note || !$("saveImagesNote").dataset.said) {
+    $("saveImagesNote").textContent = note;
+    $("saveImagesNote").hidden = !note;
+  }
+}
+
 async function load() {
   const settings = await Settings.load();
+  // Ticked only while Firefox still lets Excerpt download files.
+  const withImages = settings.saveImages && await mayDownload();
+  $("saveImages").checked = withImages;
+  $("saveFolder").disabled = !withImages;
+  showSaveExample(settings, withImages);
   for (const name of RADIOS) {
     for (const input of document.querySelectorAll(`input[name="${name}"]`)) input.checked = input.value === settings[name];
   }
@@ -57,6 +84,37 @@ for (const [name, what] of Settings.PLACEHOLDERS) {
 $("template").maxLength = Settings.TEMPLATE_MAX;
 $("obsidianVault").maxLength = Settings.VAULT_MAX;
 $("obsidianFolder").maxLength = Settings.FOLDER_MAX;
+$("saveFolder").maxLength = Settings.FOLDER_MAX;
+
+// Firefox only shows its permission question from inside the click itself, so this box has a handler of its own.
+$("saveImages").addEventListener("change", async (e) => {
+  const box = e.target;
+  const note = $("saveImagesNote");
+  delete note.dataset.said;
+  if (!box.checked) {
+    await Settings.save({ saveImages: false });
+    try {
+      await browser.permissions.remove(DOWNLOADS); // not needed for anything else
+    } catch {
+      // Then it stays until the user removes it in Firefox.
+    }
+    return;
+  }
+  let allowed = false;
+  try {
+    allowed = await browser.permissions.request(DOWNLOADS);
+  } catch {
+    allowed = false;
+  }
+  if (!allowed) {
+    box.checked = false;
+    note.textContent = "Not turned on: Excerpt can only fetch the pictures when Firefox lets it download files.";
+    note.dataset.said = "1";
+    note.hidden = false;
+    return;
+  }
+  await Settings.save({ saveImages: true });
+});
 
 document.addEventListener("change", (e) => {
   const input = e.target;
@@ -94,11 +152,16 @@ for (const id of TEXTS) {
 browser.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.settings) load();
 });
+// The permission can be given and taken back on Firefox's own add-ons page too.
+browser.permissions.onAdded.addListener(load);
+browser.permissions.onRemoved.addListener(load);
 
 if (browser.commands) {
   browser.commands.getAll().then((all) => {
     const cmd = all.find((c) => c.name === "clip");
     if (cmd && cmd.shortcut) $("shortcut").textContent = cmd.shortcut;
+    const link = all.find((c) => c.name === "copy-link");
+    if (link && link.shortcut) $("linkShortcut").textContent = link.shortcut;
   }, () => {});
 }
 

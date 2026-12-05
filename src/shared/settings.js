@@ -37,6 +37,8 @@
     obsidianVault: "", // empty: the vault Obsidian has open
     obsidianFolder: "", // empty: Obsidian's own "Default location for new notes"
     obsidianOpen: true, // show the new note in Obsidian (false: it is made in the background)
+    saveImages: false, // saved files: download the clip's pictures next to the note (needs the "downloads" permission)
+    saveFolder: "", // a folder inside the downloads folder for those notes; empty: the downloads folder itself
   });
 
   const CHOICES = {
@@ -93,7 +95,7 @@
     for (const [key, allowed] of Object.entries(CHOICES)) {
       if (allowed.includes(src[key])) out[key] = src[key];
     }
-    for (const key of ["images", "titleHeading", "frontMatter", "obsidianOpen"]) {
+    for (const key of ["images", "titleHeading", "frontMatter", "obsidianOpen", "saveImages"]) {
       if (typeof src[key] === "boolean") out[key] = src[key];
     }
     if (typeof src.frontMatterTemplate === "string") {
@@ -101,6 +103,8 @@
     }
     if (typeof src.obsidianVault === "string") out.obsidianVault = src.obsidianVault.replace(/[\u0000-\u001F]/g, "").trim().slice(0, VAULT_MAX);
     if (typeof src.obsidianFolder === "string") out.obsidianFolder = obsidianFolder(src.obsidianFolder);
+    // The same clean-up fits a folder for saved files: nothing a file system or Firefox refuses.
+    if (typeof src.saveFolder === "string") out.saveFolder = obsidianFolder(src.saveFolder);
     return out;
   }
 

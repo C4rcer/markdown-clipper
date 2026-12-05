@@ -8,10 +8,12 @@ the real right-click menu, the real keyboard shortcut. Nothing is granted by han
 import http.server
 import json
 import shutil
+import struct
 import tempfile
 import threading
 import time
 import zipfile
+import zlib
 from pathlib import Path
 
 from selenium import webdriver
@@ -64,12 +66,39 @@ def big_markdown(n, base):
     return "\n\n".join(lines) + "\n"
 
 
+def png(r, g, b):
+    """A real one-pixel PNG of that color."""
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"\x00" + bytes([r, g, b]))) + chunk(b"IEND", b""))
+
+
+# The pictures of tests/pages/pictures.html and slow.html, by path: (content type, color). Each has its own
+# color, so a saved file can be told from the others by its bytes.
+PICTURES = {
+    "/pic/dial.png": ("image/png", (200, 10, 10)),
+    "/pic/photo": ("image/png", (10, 200, 10)),               # no file ending in the address
+    "/pic/a/same.png": ("image/png", (10, 10, 200)),          # the same file name twice,
+    "/pic/b/same.png": ("image/png", (200, 200, 10)),         # in two folders
+    "/pic/other.png": ("image/png", (10, 200, 200)),          # asked for on another host name
+    "/pic/thumb (small).png": ("image/png", (200, 10, 200)),
+    "/pic/guarded.png": ("image/png", (90, 90, 90)),          # 403 unless the request says which page shows it
+    "/pic/jpeg-no-ending": ("image/jpeg", (120, 60, 20)),
+    "/pic/page.png": ("text/html; charset=utf-8", None),      # a web page where a picture should be
+    "/pic/fast.png": ("image/png", (1, 2, 3)),
+    "/pic/slow.png": ("image/png", (4, 5, 6)),                # never finishes when it is downloaded
+}
+
+
 class Server:
     """Serves tests/pages on 127.0.0.1 and remembers every path that was asked for."""
 
     def __init__(self, port, directory=PAGES):
         self.port = port
         self.requests = []
+        self.pictures = []  # (path, Referer, is it a download rather than the page showing the picture)
         outer = self
 
         class Handler(http.server.SimpleHTTPRequestHandler):
@@ -87,6 +116,9 @@ class Server:
                     self.send_response(204)
                     self.end_headers()
                     return
+                if self.path.startswith("/pic/"):
+                    self.picture()
+                    return
                 if self.path.startswith("/big.html"):
                     body = big_page(int(self.path.split("n=")[1])).encode("utf-8")
                     self.send_response(200)
@@ -96,6 +128,33 @@ class Server:
                     self.wfile.write(body)
                     return
                 super().do_GET()
+
+            def picture(self):
+                from urllib.parse import unquote
+                path = unquote(self.path.split("?")[0])
+                # Firefox's download manager asks for anything; a page showing a picture asks for pictures.
+                download = not (self.headers.get("Accept") or "").startswith("image/")
+                referer = self.headers.get("Referer")
+                outer.pictures.append((path, referer, download))
+                kind, color = PICTURES.get(path, (None, None))
+                if kind is None or (path == "/pic/guarded.png" and not (referer or "").startswith(f"http://127.0.0.1:{outer.port}/")):
+                    self.send_response(404 if kind is None else 403)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.end_headers()
+                    self.wfile.write(b"<h1>No such picture</h1>")
+                    return
+                body = png(*color) if color else b"<!doctype html><title>Sign in</title><p>Please sign in to see this picture.</p>"
+                self.send_response(200)
+                self.send_header("Content-Type", kind)
+                if path == "/pic/slow.png" and download:
+                    self.end_headers()
+                    self.wfile.write(body[:20])
+                    self.wfile.flush()
+                    time.sleep(40)  # longer than Excerpt waits for a note's pictures
+                    return
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
 
             def end_headers(self):
                 if "csp=strict" in self.path:
@@ -187,9 +246,12 @@ class Fx:
             "const done = arguments[arguments.length - 1];"
             f"(async () => {{ {code} }})().then(done, (e) => done('ERR ' + e));")
 
-    def chrome(self, script, *args):
-        """Run privileged code in the browser window that holds the page under test."""
-        self.to_page()
+    def chrome(self, script, *args, ext=False):
+        """Run privileged code in the browser window that holds the page under test (ext: the add-on's own page)."""
+        if ext:
+            self.to_ext()
+        else:
+            self.to_page()
         with self.d.context("chrome"):
             return self.d.execute_script(script, *args)
 
@@ -233,10 +295,11 @@ class Fx:
         return got.replace("\r\n", "\n") if isinstance(got, str) else None
 
     # ---- browser UI, the way a user reaches it
-    def shortcut(self):
+    def shortcut(self, key="m"):
+        """Alt+Shift+M clips; Alt+Shift+L copies a link to the page."""
         self.to_page()
         with self.d.context("chrome"):
-            ActionChains(self.d).key_down(Keys.ALT).key_down(Keys.SHIFT).send_keys("m") \
+            ActionChains(self.d).key_down(Keys.ALT).key_down(Keys.SHIFT).send_keys(key) \
                 .key_up(Keys.SHIFT).key_up(Keys.ALT).perform()
 
     def press(self, key):
@@ -363,6 +426,24 @@ class Fx:
                            "doc.getElementById('remember').checked = arguments[0];"
                            "const b = doc.querySelector('dialog').getButton('accept');"
                            "b.disabled = false; b.click(); return b.label;", always)
+
+    # ---- Firefox's own permission question (asked from the settings page, which is in the second window)
+    def permission_prompt(self):
+        """Its text, if it is showing."""
+        return self.chrome("""
+          const panel = PopupNotifications.panel;
+          const n = panel && panel.state === "open" ? panel.firstElementChild : null;
+          if (!n) return null;
+          const texts = [...n.querySelectorAll("*")].filter((e) => !e.children.length && e.textContent.trim()).map((e) => e.textContent.trim());
+          return { id: n.id, texts: [...new Set(texts)], disabled: !!n.button.disabled };
+        """, ext=True)
+
+    def answer_permission(self, allow):
+        return self.chrome("""
+          const n = PopupNotifications.panel.firstElementChild;
+          (arguments[0] ? n.button : n.secondaryButton).click();
+          return true;
+        """, allow, ext=True)
 
     # ---- the page
     def toast(self):

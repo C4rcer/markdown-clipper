@@ -67,6 +67,19 @@
       <p class="muted">The first time, Firefox asks whether Excerpt may open Obsidian. Tick "Always allow" and it will not ask again. Obsidian needs to be installed and started once, so Firefox knows it.</p>
     </section>
 
+    <section class="card-block" id="filesCard">
+      <h2>Saved files</h2>
+      <label class="check"><input type="checkbox" id="saveImages"> Save a clip's images next to the note</label>
+      <p class="muted">Saving a clip then also downloads the pictures in it, into a folder named after the note, and the note points at those copies. It keeps its pictures when the web page changes or goes away. Copy and Send to Obsidian stay as they are: they link to the pictures on the web.</p>
+      <p class="muted" id="saveImagesNote" role="status" hidden></p>
+      <div class="fields">
+        <label for="saveFolder">Folder</label>
+        <input type="text" id="saveFolder" placeholder="your downloads folder itself" spellcheck="false" autocomplete="off">
+      </div>
+      <p class="muted" id="saveEg"></p>
+      <p class="muted">Firefox asks once whether Excerpt may download files: that is how the pictures are fetched. Notes saved this way always go to your downloads folder, because Firefox can not ask where to put a group of files. A folder you name here is made inside it.</p>
+    </section>
+
     <section class="card-block">
       <h2>Right-click menu and shortcut</h2>
       <p class="muted">Right-click a page or a selection and choose "Clip ... as Markdown", or press <kbd id="shortcut">not set</kbd>. With text selected, the shortcut clips the selection; otherwise the article.</p>
@@ -75,12 +88,13 @@
         <label class="choice"><input type="radio" name="quickAction" value="save"><span class="choice-name">Save</span><span class="choice-eg">A .md file named after the page goes to your downloads</span></label>
         <label class="choice"><input type="radio" name="quickAction" value="obsidian"><span class="choice-name">Obsidian</span><span class="choice-eg">A new note in your Obsidian vault (the clip also lands on the clipboard)</span></label>
       </div>
-      <p class="muted">To change the shortcut, open Firefox's Add-ons and themes page (Ctrl+Shift+A), click the gear at the top and choose "Manage Extension Shortcuts".</p>
+      <p class="muted">Just the link: <kbd id="linkShortcut">not set</kbd> copies a Markdown link to the page you are on, like <span class="mono">[Page title](https://example.com/page)</span>. Right-click any link and choose "Copy link as Markdown" for that link. Neither depends on the choice above.</p>
+      <p class="muted">To change the shortcuts, open Firefox's Add-ons and themes page (Ctrl+Shift+A), click the gear at the top and choose "Manage Extension Shortcuts".</p>
     </section>
 
     <section class="card-block">
       <h2>Privacy</h2>
-      <p class="muted">Excerpt reads a page only when you click its button, its menu entry or its shortcut there. The conversion happens inside Firefox on your device. Nothing is sent anywhere: no ads, no analytics, no account. Images stay where they are; the Markdown only links to them.</p>
+      <p class="muted">Excerpt reads a page only when you click its button, its menu entry or its shortcut there. The conversion happens inside Firefox on your device. Nothing is sent anywhere: no ads, no analytics, no account. Images stay where they are and the Markdown only links to them, unless you turn on "Save a clip's images next to the note": then Firefox downloads each picture from its own site, as it does when you save a picture yourself.</p>
     </section>
 
     <section class="card-block">

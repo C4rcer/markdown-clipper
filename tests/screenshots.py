@@ -3,7 +3,7 @@
   python tools/release.py build
   python tests/screenshots.py          (needs selenium + pillow)
 
-Writes store-assets/screenshots/{1-article,2-selection,3-options}.png. The
+Writes store-assets/screenshots/{1-article,2-selection,3-options,4-images}.png. The
 backdrop is tests/demo/how-tidal-clocks-work.html (a made-up magazine page);
 nothing in tests/ ships in the add-on. The popup is the real one, opened in a
 tab so it can be photographed, and pointed at the demo page after the real
@@ -72,6 +72,8 @@ def main():
         "layout.css.devPixelsPerPx": str(DPR),
         "ui.systemUsesDarkTheme": 0,
         "layout.css.prefers-color-scheme.content-override": 1,  # light
+        # picture 4 ticks the box that asks for the downloads permission: granted here without the question
+        "extensions.webextOptionalPermissionPrompts": False,
     })
     d = fx.d
     OUT.mkdir(parents=True, exist_ok=True)
@@ -159,6 +161,35 @@ def main():
         shot.alpha_composite(right, (x + (left.width - 2 * pad) + gap - pad, (H - (right.height - 2 * pad)) // 2 - pad))
         shot.convert("RGB").save(OUT / "3-options.png")
         fx.settings(frontMatter=False)
+
+        # ---- 4: a note with its pictures: the setting, and Save saying what it wrote
+        box = d.find_element(By.ID, "saveImages")
+        d.execute_script("arguments[0].scrollIntoView({block: 'center'});", box)
+        box.click()
+        wait(lambda: d.find_element(By.ID, "saveFolder").is_enabled(), 5)
+        time.sleep(0.4)
+        d.find_element(By.ID, "filesCard").screenshot(str(OUT / "_files.png"))
+        fx.popup()
+        time.sleep(0.5)
+        d.find_element(By.ID, "save").click()
+        wait(lambda: "image" in d.find_element(By.ID, "toast").text, 20)
+        print("picture 4, the popup says:", d.find_element(By.ID, "toast").text.encode("ascii", "replace").decode())
+        # The confirmation fades after two seconds, and in a tab it would sit at the bottom of the window:
+        # in the real popup that is the bottom of the popup, which is where it is put for the picture.
+        d.execute_script("document.body.style.position = 'relative'; const t = document.getElementById('toast');"
+                         "t.style.position = 'absolute'; t.classList.add('show');")
+        time.sleep(0.5)
+        d.find_element(By.TAG_NAME, "body").screenshot(str(OUT / "_popup4.png"))
+        files_img, popup_img = Image.open(OUT / "_files.png"), Image.open(OUT / "_popup4.png")
+        scale = min(1.0, (H - 56) / max(files_img.height, popup_img.height), (W - 80 - gap) / (files_img.width + popup_img.width))
+        left, pad = card(files_img, radius=16, scale=scale)
+        right, _ = card(popup_img, radius=14, scale=scale)
+        total = (left.width - 2 * pad) + gap + (right.width - 2 * pad)
+        x = (W - total) // 2
+        shot = dimmed(top, 150)
+        shot.alpha_composite(left, (x - pad, (H - (left.height - 2 * pad)) // 2 - pad))
+        shot.alpha_composite(right, (x + (left.width - 2 * pad) + gap - pad, (H - (right.height - 2 * pad)) // 2 - pad))
+        shot.convert("RGB").save(OUT / "4-images.png")
     finally:
         fx.quit()
         srv.stop()

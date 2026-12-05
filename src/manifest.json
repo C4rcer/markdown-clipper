@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Excerpt: Markdown Web Clipper",
   "short_name": "Excerpt",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "description": "Clip an article or a selection to clean Markdown. Copy it, save a .md file or send it to Obsidian. Free, no ads.",
   "browser_specific_settings": {
     "gecko": {
@@ -12,13 +12,18 @@
     }
   },
   "permissions": ["activeTab", "scripting", "storage", "menus"],
+  "optional_permissions": ["downloads"],
   "background": {
-    "scripts": ["shared/settings.js", "background.js"]
+    "scripts": ["shared/settings.js", "shared/link.js", "background.js"]
   },
   "commands": {
     "clip": {
       "suggested_key": { "default": "Alt+Shift+M" },
       "description": "Clip this page, or the selected text, as Markdown"
+    },
+    "copy-link": {
+      "suggested_key": { "default": "Alt+Shift+L" },
+      "description": "Copy a link to this page as Markdown"
     }
   },
   "action": {

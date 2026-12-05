@@ -48,6 +48,15 @@ button:focus-visible, a:focus-visible, textarea:focus-visible, input:focus-visib
 .primary:hover { filter: brightness(1.08); }
 .secondary:hover { border-color: var(--accent); }
 .primary:disabled, .secondary:disabled { opacity: .5; cursor: default; filter: none; }
+/* The page as a Markdown link, on one line, with its own small copy button. */
+.link-row { margin-top: -2px; min-height: 18px; }
+#linkText { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+.copy-link { flex: none; padding: 0; border: 0; background: none; color: var(--accent); font-size: 12px; font-weight: 650; cursor: pointer; text-decoration: underline; white-space: nowrap; }
+.copy-link:hover { filter: brightness(1.15); }
+.copy-link:disabled { color: var(--muted); cursor: default; text-decoration: none; filter: none; }
+/* Firefox shows 600px of a popup. With an error, after Send to Obsidian, or with the thank-you card,
+   the line about the right-click menu makes room. */
+#error:not([hidden]) ~ #hint, #obsidianNote:not([hidden]) ~ #hint, main:has(#supportCard:not([hidden])) #hint { display: none; }
 kbd { display: inline-block; padding: 0 6px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg2); font-size: 11px; font-weight: 600; }
 
 #toast {

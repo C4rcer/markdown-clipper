@@ -231,7 +231,7 @@
   /** Characters that would end a (url) early are percent-encoded: every Markdown reader agrees on those. */
   const destination = (url) => url.replace(/[()<>\s]/g, (ch) => "%" + ch.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0"));
 
-  function makeService(settings) {
+  function makeService(settings, found) {
     const service = new TurndownService({
       headingStyle: settings.headingStyle === "setext" ? "setext" : "atx",
       hr: "---",
@@ -332,6 +332,7 @@
         const src = node.getAttribute("src");
         if (!src) return "";
         const alt = (node.getAttribute("alt") || "").replace(/\s+/g, " ").trim().replace(/[\\[\]]/g, "\\$&");
+        if (found && !found.includes(src)) found.push(src);
         return "![" + alt + "](" + destination(src) + ")";
       },
     });
@@ -453,10 +454,13 @@
     return service;
   }
 
-  /** A tidied, detached element to Markdown text. */
-  function toMarkdown(root, settings) {
+  /**
+   * A tidied, detached element to Markdown text. `found`, when given, is a list
+   * that receives the address of every picture the text shows, each once.
+   */
+  function toMarkdown(root, settings, found) {
     tidy(root, settings);
-    return makeService(settings).turndown(root)
+    return makeService(settings, found).turndown(root)
       .replace(MARKERS, "")
       .replace(/\uFDD7/g, "[x]")
       .replace(/\uFDD8/g, "[ ]")

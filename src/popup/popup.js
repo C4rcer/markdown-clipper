@@ -1,6 +1,7 @@
 import { wireSupportLinks, maybeShowMilestone } from "../shared/support.js";
 
 const Settings = globalThis.ExcerptSettings;
+const Link = globalThis.ExcerptLink;
 const $ = (id) => document.getElementById(id);
 
 // ?tab=<id> drives the popup from a normal tab (the E2E and the listing screenshots).
@@ -11,6 +12,10 @@ const MODES = ["article", "page", "selection"];
 let tabId = forcedTab;
 let mode = "auto"; // what the preview shows; "auto" until the first clip comes back
 let fileName = "";
+let images = []; // addresses of the pictures in the clip, for saving them next to the note
+let pageUrl = "";
+let linkMarkdown = ""; // the page as a Markdown link
+let saving = false;
 let ready = false; // there is Markdown in the preview
 let asking = 0; // newest request wins when the user switches quickly
 let toastTimer = 0;
@@ -46,7 +51,7 @@ function render(hasSelection) {
   }
   $("preview").readOnly = !ready;
   $("copy").disabled = !ready;
-  $("save").disabled = !ready;
+  $("save").disabled = !ready || saving;
   $("obsidian").disabled = !ready;
   $("file").textContent = ready ? fileName : "";
   showCount();
@@ -90,6 +95,8 @@ async function clip(want) {
   }
   mode = result.mode;
   fileName = result.fileName;
+  images = Array.isArray(result.images) ? result.images : [];
+  pageUrl = result.url || "";
   ready = true;
   $("preview").value = result.text;
   $("preview").scrollTop = 0;
@@ -125,8 +132,8 @@ async function copy() {
   done();
 }
 
-function save() {
-  const url = URL.createObjectURL(new Blob([$("preview").value], { type: "text/markdown;charset=utf-8" }));
+function savePlain(text) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/markdown;charset=utf-8" }));
   const a = document.createElement("a");
   a.href = url;
   a.download = fileName;
@@ -134,9 +141,81 @@ function save() {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
-  flash($("save"), "\u2713 Saved");
-  toast("\u2713 Saved " + fileName);
+  flash($("save"), "✓ Saved");
+  toast("✓ Saved " + fileName);
   done();
+}
+
+/**
+ * Save the preview as a .md file. With "Save a clip's images next to the note"
+ * on (settings), the background does it through Firefox's downloads: the
+ * pictures the text still shows go into a folder next to the note. That takes
+ * a moment, and it goes on when the popup is closed meanwhile.
+ */
+async function save() {
+  if (saving) return;
+  const text = $("preview").value;
+  let withImages = false;
+  try {
+    withImages = (await Settings.load()).saveImages && await browser.permissions.contains({ permissions: ["downloads"] });
+  } catch {
+    withImages = false;
+  }
+  if (!withImages) {
+    savePlain(text);
+    return;
+  }
+  saving = true;
+  const label = $("save").dataset.label || $("save").textContent;
+  $("save").dataset.label = label;
+  clearTimeout(Number($("save").dataset.timer));
+  $("save").textContent = "Saving...";
+  $("save").disabled = true;
+  let res = null;
+  try {
+    res = await browser.runtime.sendMessage({ type: "excerpt:save", tabId, fileName, text, images, pageUrl });
+  } catch {
+    res = null;
+  }
+  saving = false;
+  $("save").textContent = label;
+  $("save").disabled = !ready;
+  if (res && res.ok) {
+    flash($("save"), "✓ Saved");
+    toast("✓ " + res.message);
+    done();
+  } else if (res && res.error === "no-permission") {
+    savePlain(text); // the permission was taken back a moment ago: the note alone, the usual way
+  } else {
+    toast("Could not save the file", true);
+  }
+}
+
+/** The page as a Markdown link, under the buttons. The background knows the title a clip would carry. */
+async function showLink() {
+  let res = null;
+  try {
+    res = await browser.runtime.sendMessage({ type: "excerpt:link", tabId });
+  } catch {
+    res = null;
+  }
+  linkMarkdown = res && res.ok ? Link.markdown(res.title, res.url) : "";
+  $("linkText").textContent = linkMarkdown;
+  $("linkText").title = linkMarkdown;
+  $("copyLink").disabled = !linkMarkdown;
+  $("linkRow").hidden = !linkMarkdown;
+}
+
+async function copyLink() {
+  if (!linkMarkdown) return;
+  try {
+    await navigator.clipboard.writeText(linkMarkdown);
+  } catch {
+    toast("Could not copy", true);
+    return;
+  }
+  flash($("copyLink"), "✓ Copied");
+  toast("✓ Copied page link as Markdown");
 }
 
 /**
@@ -204,6 +283,7 @@ $("preview").addEventListener("input", showCount);
 $("copy").addEventListener("click", copy);
 $("save").addEventListener("click", save);
 $("obsidian").addEventListener("click", sendToObsidian);
+$("copyLink").addEventListener("click", copyLink);
 
 if (browser.commands) {
   browser.commands.getAll().then((all) => {
@@ -212,6 +292,9 @@ if (browser.commands) {
       $("shortcut").textContent = cmd.shortcut;
       $("hint").hidden = false;
     }
+    const link = all.find((c) => c.name === "copy-link");
+    // The link has a shortcut of its own; the button's tooltip names it.
+    if (link && link.shortcut) $("copyLink").title = `Copy a link to this page as Markdown (${link.shortcut} does it without the popup)`;
   }, () => {});
 }
 
@@ -221,6 +304,7 @@ if (browser.commands) {
   render();
   await clip("auto");
   if (ready) $("copy").focus(); // open the popup, press Enter: copied
+  showLink();
   let clips = 0;
   try {
     const got = await browser.storage.local.get({ stats: { clips: 0 } });

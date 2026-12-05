@@ -3,8 +3,9 @@
 Firefox add-on (desktop) that turns the article you are reading, or just the
 text you selected, into clean Markdown. Copy it, save it as a `.md` file or
 send it to Obsidian as a new note, with optional front matter so clips arrive
-as notes with properties. Free, every feature unlocked, no ads, no tracking,
-optional Ko-fi tip.
+as notes with properties. It can save a clip's pictures next to the note, and
+copy a Markdown link to the page or to any link on it. Free, every feature
+unlocked, no ads, no tracking, optional Ko-fi tip.
 
 Why this one: MarkDownload has 11k daily users and a 4.9 star rating on AMO but
 has not been updated since 2022-09, and it asks for access to every website at
@@ -27,7 +28,8 @@ Desktop only: see [Android](#android).
   numbers, a Markdown table). Dragging across table cells works too.
 - **Whole page**: everything visible, nothing hidden.
 - **Markdown**: headings, nested and task lists, links, images (as links to the
-  picture on the web), fenced code with the language when the page names it,
+  picture on the web, or as files next to the note: see below), fenced code
+  with the language when the page names it,
   tables (with colspan and rowspan), quotes, strikethrough, definition lists.
   Content inside web components (shadow DOM, open or closed) is included.
 - **Copy or save**: the popup shows an editable preview with word and character
@@ -37,6 +39,15 @@ Desktop only: see [Android](#android).
   and folder are optional settings (empty: the vault Obsidian has open, and its
   own "Default location for new notes"), and the note can be made without
   opening it. See [Send to Obsidian](#send-to-obsidian).
+- **Images next to the note**: off by default. With it on, Save also fetches
+  the pictures the clip shows into a folder `<page title>.assets` beside the
+  note, and the note points at those files instead of the web. Firefox asks
+  for its "Download files" permission when the box is ticked. See
+  [Images next to the note](#images-next-to-the-note).
+- **Copy page link**: `[Page title](address)` for the page you are on, from the
+  popup or with `Alt+Shift+L`, and "Copy link as Markdown" in the right-click
+  menu of any link. Characters that mean something in Markdown are escaped.
+  See [Links as Markdown](#links-as-markdown).
 - **No popup needed**: right-click a page ("Clip page as Markdown") or a
   selection ("Clip selection as Markdown"), or press `Alt+Shift+M` (selection
   if there is one, else the article). Options say whether those copy, save or
@@ -95,17 +106,112 @@ Measured in Firefox 147 (2026-12-02):
 Not tried with the real Obsidian app: it is not installed on the build machine.
 The address follows Obsidian's documentation and the official clipper.
 
+## Images next to the note
+
+Optional, and off until the box "Save a clip's images next to the note" is
+ticked on the settings page. Ticking it makes Firefox ask for the one
+permission this needs, `downloads` ("Download files and read and modify the
+browser's download history"). Unticking it gives the permission back.
+
+Why Firefox's download manager: Excerpt has no access to websites, so it can
+not fetch a picture itself (a `fetch` from the add-on would need the site's
+permission, and one from the page is stopped by the page's own rules as often
+as not). The download manager can fetch any address, sends the cookies Firefox
+has for that site like a normal download does, and writes straight to disk.
+
+What Save does with the option on (popup, right-click menu and shortcut, when
+those are set to save):
+
+1. It finds the pictures the text still shows. An edited preview counts as it
+   stands: a picture you deleted is not fetched. Pictures written out inside
+   code blocks and code spans are text and stay as they are.
+2. Each picture is downloaded once into `[folder/]<note>.assets/`, six at a
+   time, at most 200 per note. The name comes from the last part of the
+   picture's address, cleaned so every system takes it; a second `same.png`
+   becomes `same-2.png`.
+3. When all are in, or after 15 seconds, the note is written with the
+   pictures' real names (`![alt](<note>.assets/dial.png)`). A picture that did
+   not arrive keeps its web address, and the confirmation says how many came
+   along ("Saved with 8 of 10 images: Title.md").
+4. The pictures are taken out of Firefox's list of downloads again (the files
+   stay), so the list shows one entry per note, not eleven.
+
+Nothing is ever overwritten: Firefox numbers a name that is taken
+(`Title(1).md`, `dial(1).png`), and the note is written last so that it can
+name the files as they ended up. Notes saved this way always go to Firefox's
+downloads folder, or to a folder inside it that the settings page names
+("Clips/Web"); Firefox does not ask where to put them.
+
+The address a picture is fetched from learns no more than it would from the
+page itself. The `Referer` sent is the page's address for a picture of the same
+site, only the site (`https://example.com/`) for a picture from elsewhere, and
+nothing at all from an https page to an http picture or from a local file.
+Some sites serve pictures only to their own pages; with this they still do.
+
+Measured in Firefox 147 (2026-12-04):
+
+- `downloads.download` never adds a file ending. It reports the type it was
+  served or sniffed (`DownloadItem.mime`) while the download is still running,
+  so a picture whose address has no ending (`/photo?size=large`) is fetched as
+  `.jpg`, the likeliest guess, and fetched once more under the right ending
+  only when the type says otherwise. A type that is no picture at all (a web
+  page, JSON, a PDF) is thrown away: the note keeps the web address.
+- It refuses any name its own clean-up would change, with "filename must not
+  contain illegal characters": `" % * / : < > ? \ |`, control and invisible
+  characters, a leading or trailing dot or space, and Windows device names
+  (`con`, `nul`, `com1`, also with an ending). `safeName` in `background.js`
+  cleans names to match; 40 odd names were tried against the real thing.
+- Sub-folders in a name are created as needed. The final path is in
+  `DownloadItem.filename`, numbered when the name was taken.
+- A 404 ends as `interrupted` and leaves no file. `downloads.cancel` leaves no
+  file either; `downloads.erase` drops the list entry and keeps the file.
+- A `Referer` header is accepted and sent. Cookies go along as for any
+  download. `Accept` is `*/*`.
+- A blob URL made in the background page can be downloaded, which is how the
+  note itself is written once the permission is there.
+- The background page has `browser.downloads` the moment the permission is
+  granted: no restart, no reload.
+
+Limits: only Save does this, not Copy and not Send to Obsidian (a note made
+through an `obsidian://` address can not bring files along). Pictures behind a
+sign-in in a container tab may not arrive, because the download manager uses
+the default cookie jar. `data:` pictures are left out of clips altogether, as
+before. When every picture of a note fails, an empty `.assets` folder can be
+left behind.
+
+## Links as Markdown
+
+"Copy page link" makes `[Title](address)`, with the title a clip of the page
+would carry (the page's own headline where it has one, not the tab's title
+with the site name tacked on). On a page Firefox keeps add-ons out of, the
+tab's title and address are used, and since no confirmation can be shown in
+such a page, the toolbar button shows a check mark for two seconds instead.
+"Copy link as Markdown" on a link uses the link's text and address as Firefox
+reports them for the right-click; it reads nothing from the page.
+
+- In the text, `\`, `*`, `` ` ``, `[` and `]` are escaped, `_` only where it
+  could start or end emphasis (`snake_case` stays as it is), and `<` only
+  where it could open a tag. White space is collapsed.
+- In the address, `(`, `)`, `<`, `>` and white space are percent-encoded, so
+  an address with brackets can not end the link early.
+- A link without text, or whose text is its address, becomes `<address>`.
+- Links are not counted as clips (the "thank you" card counts clips).
+
 ## Privacy and permissions
 
 - `activeTab`, `scripting`, `storage`, `menus`. No host permissions, so Firefox
   shows no permission prompt at install, and the add-on can not see any page
   until the user clicks its toolbar button, its menu entry or its shortcut there.
-- No `clipboardWrite` and no `downloads` permission: both turned out not to be
-  needed (see below).
+- Optional: `downloads`, asked for only when "Save a clip's images next to the
+  note" is ticked, and given back when it is unticked.
+- No `clipboardWrite`, and no `downloads` for saving a note alone: both turned
+  out not to be needed (see below).
 - All work happens on a detached copy of the page (`document.cloneNode(true)`),
   which loads nothing and runs nothing: the live page is never changed and no
   image or other request goes to the site (the E2E checks both).
-- `data_collection_permissions: none`. No network requests at all.
+- `data_collection_permissions: none`. Excerpt makes no network requests, with
+  the one exception the user switches on: the picture downloads above, which
+  go from Firefox straight to the sites the pictures are on.
 
 ## How it works
 
@@ -144,6 +250,10 @@ Things measured in Firefox 147 while building it:
   for the tab's own site); the menu entry then copies the plain selected text.
 - In headless Firefox the popup panel does not take the keyboard focus by
   itself, so the E2E focuses it before pressing Enter. A real window does.
+- Firefox shows 600px of a popup and scrolls the rest. With the link row the
+  popup is 542px; with an error, the note after Send to Obsidian or the
+  thank-you card, the one-line hint about the right-click menu steps aside,
+  which keeps every state under 585px.
 
 ## Third-party code
 
@@ -192,18 +302,22 @@ Not listed for Firefox for Android in 0.1.0, and the manifest has no
 - Copy and save from the popup might work there, but there was no Android
   device or emulator on the build machine, so it could not be tested. Blob
   downloads from extension pages in particular need a real check.
+- 0.2.0 changes nothing here: the link shortcut and the link menu entry need
+  `commands` and `menus` again.
 
 ## Layout
 
 ```
 src/                       everything that ships
   manifest.json
-  background.js            injects the clipper, right-click menu, shortcut, copy/save without the popup
+  background.js            injects the clipper, right-click menu, shortcuts, copy/save without the popup,
+                           page links, saving a note with its pictures (optional downloads permission)
   content/clip.js          reads the page: copy with shadow trees, selection, article, page
   content/markdown.js      tidy + Turndown rules, front matter template, file names
   popup/                   mode switch, editable preview, Copy, Save, front matter toggle
   options/                 Markdown style, front matter template, menu/shortcut action, support
   shared/settings.js       settings defaults and validation (classic script, used everywhere)
+  shared/link.js           Markdown links: escaping of text, addresses and file paths
   shared/support.*         Ko-fi pill + one-time milestone card: a rating ask first, tips later (from the template)
   shared/more-addons.*     "More free add-ons" card + rate link (same file in every add-on; set `live: true` as listings are approved)
   vendor/                  Readability, Turndown and their licenses (unmodified)
@@ -216,7 +330,7 @@ tools/release.py           build / lint / submit / status / contrib / screenshot
 Storage keys (`browser.storage.local`): `settings` (`headingStyle`, `bullet`,
 `linkStyle`, `images`, `titleHeading`, `frontMatter`, `frontMatterTemplate`,
 `quickAction` (`copy`, `save` or `obsidian`), `obsidianVault`,
-`obsidianFolder`, `obsidianOpen`), `stats` (`clips`, for the milestone card
+`obsidianFolder`, `obsidianOpen`, `saveImages`, `saveFolder`), `stats` (`clips`, for the milestone card
 after 25 and 250 clips), `supportNudge`. Settings are saved one change after
 another (`ExcerptSettings.save` queues them), so ticking a box right after
 typing a folder can not lose the folder.
@@ -226,8 +340,8 @@ typing a folder can not lose the folder.
 ```powershell
 python tools/release.py lint                 # build + web-ext lint the zip (0 errors, 2 library warnings, 0 notices)
 python -m pip install selenium pillow        # once, ideally in a venv, for the tests
-python tests/e2e_firefox.py                  # 181 checks in headless Firefox, about 2 min
-python tests/e2e_firefox.py main             # one session only: main ask idle obsidian
+python tests/e2e_firefox.py                  # 281 checks in headless Firefox, about 2.5 min
+python tests/e2e_firefox.py main             # one session only: main ask idle obsidian link images
 python tests/screenshots.py                  # regenerate store screenshots
 ```
 
@@ -251,17 +365,29 @@ another site; web components with open, closed and nested shadow trees; a 6000
 paragraph article through the shortcut; a strict CSP page; a sandboxed page; an
 empty page, a page of links, an SVG file and `about:addons`; the milestone
 card; Firefox's "always ask where to save"; every action with the
-background page asleep first (as it usually is in real use); and Send to
+background page asleep first (as it usually is in real use); Send to
 Obsidian from the popup, the menu and the shortcut (Firefox's first-time
 question and "Always allow", the exact address with and without vault, folder
 and "open the note", the clipboard, the edited text, the settings card, folder
-clean-up).
+clean-up); page links from the popup, the shortcut and the right-click menu
+(five kinds of link, a title full of Markdown characters, links inside frames
+from the same and another site, `about:addons`, the popup's height in every
+state); and saving with pictures: Firefox's real permission question refused
+and then allowed, ten pictures of which two never arrive (one gone, one a web
+page), one without a file ending, two of the same name, one from another site
+and one that is served only with the right `Referer`, every saved file compared
+byte for byte, a second save that must not overwrite the first, an edited
+preview, a folder setting, the menu and the shortcut, a picture that stalls
+(the note is written after 15 seconds without it), and the permission taken
+back in Firefox's own settings.
 
 Manual: `about:debugging#/runtime/this-firefox` → Load Temporary Add-on → `src/manifest.json`.
 
 ## Known limits
 
-- Images are links to the picture on the web, not downloaded copies.
+- Images are links to the picture on the web unless "Save a clip's images next
+  to the note" is on, and then only for Save: see
+  [Images next to the note](#images-next-to-the-note) for what that can not do.
 - Article mode, like Reader View, ignores the page's style sheets: text the page
   hides with CSS (a closed FAQ answer, a collapsed section, a `<details>` that is
   shut) can show up in an Article clip. Whole page mode leaves out everything
@@ -287,6 +413,10 @@ upload about 3 more hours.
 0.1.3 (Send to Obsidian) was submitted on 2026-12-02 with a new summary and
 description and new screenshots 1 and 2. AMO's own validation: 0 errors, the
 same 2 Readability warnings, 0 notices.
+
+0.2.0 (Copy page link, images next to the note) is built and tested but not
+submitted. It adds one optional permission (`downloads`) and one shortcut
+(`Alt+Shift+L`), so the listing's permission paragraph changes with it.
 
 ```powershell
 python tools/release.py status                              # review state

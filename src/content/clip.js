@@ -279,10 +279,11 @@
     let title = refineTitle(meta.title);
     let fallback = false;
     let body = "";
+    const images = []; // the pictures the Markdown shows, for saving them next to the note
 
     if (mode === "selection") {
       const root = selection && selectionRoot(selection);
-      body = root ? Markdown.toMarkdown(root, settings) : (selection ? selection.text : plain).trim();
+      body = root ? Markdown.toMarkdown(root, settings, images) : (selection ? selection.text : plain).trim();
     }
 
     if (mode === "article") {
@@ -307,7 +308,7 @@
         // Readability hands the title over separately; drop a heading that only repeats it.
         const h1 = root.querySelector("h1");
         if (h1 && sameText(h1.textContent, title)) h1.remove();
-        body = Markdown.toMarkdown(root, settings);
+        body = Markdown.toMarkdown(root, settings, images);
         if (settings.titleHeading && body) body = Markdown.toMarkdown(headingFor(title), settings) + "\n\n" + body;
       } else {
         mode = "page"; // nothing that reads like an article here
@@ -319,7 +320,7 @@
       // Everything the reader can see, nothing they can not.
       const { copy } = copyPage(true, false);
       const hasH1 = !!copy.body.querySelector("h1:not([" + HIDDEN + "])");
-      body = Markdown.toMarkdown(copy.body, settings);
+      body = Markdown.toMarkdown(copy.body, settings, images);
       if (settings.titleHeading && body && !hasH1) body = Markdown.toMarkdown(headingFor(title), settings) + "\n\n" + body;
     }
 
@@ -339,6 +340,8 @@
       fileName: Markdown.fileName(title, location.hostname),
       text,
       words: Markdown.countWords(body),
+      images: images.slice(0, 500), // addresses of the pictures in the text, each once
+      url: location.href,
       // A page served with "Content-Security-Policy: sandbox" can not start downloads; the background saves instead.
       sandboxed: window.origin === "null",
     };
@@ -396,5 +399,10 @@
     }
   }
 
-  globalThis.__excerpt = { clip, toast, download, copy };
+  /** Title and address of this page, for a Markdown link to it. The title is the one a clip would carry. */
+  function link() {
+    return { title: refineTitle(pageMeta().title), url: location.href };
+  }
+
+  globalThis.__excerpt = { clip, toast, download, copy, link };
 })();

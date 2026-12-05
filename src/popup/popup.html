@@ -38,6 +38,10 @@
       <button id="save" class="secondary" type="button" disabled>Save .md file</button>
       <button id="obsidian" class="secondary" type="button" disabled title="Make a new note of it in your Obsidian vault. Vault and folder are in the settings.">Send to Obsidian</button>
     </div>
+    <div class="row link-row" id="linkRow">
+      <span id="linkText" class="muted mono" aria-label="Markdown link to this page"></span>
+      <button id="copyLink" class="copy-link" type="button" title="Copy a link to this page as Markdown" disabled>Copy page link</button>
+    </div>
     <p id="obsidianNote" class="muted" hidden>Handed to Obsidian, and the clip is on your clipboard. Nothing opened? Obsidian needs to be installed and started once, so Firefox knows it.</p>
 
     <p id="hint" class="muted" hidden>Without this popup: right-click a page or a selection, or press <kbd id="shortcut"></kbd>.</p>
@@ -46,6 +50,7 @@
   </main>
   <div id="toast" role="status" aria-live="polite"></div>
   <script src="../shared/settings.js"></script>
+  <script src="../shared/link.js"></script>
   <script type="module" src="popup.js"></script>
 </body>
 </html>

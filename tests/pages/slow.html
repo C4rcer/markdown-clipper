@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Two Pictures, One of Them Slow</title>
+<!-- For the time limit on a note's pictures: the test server never finishes /pic/slow.png when it is downloaded. -->
+</head>
+<body>
+<article>
+<h1>Two Pictures, One of Them Slow</h1>
+<p>This page has two pictures. The first one arrives at once and the second one never finishes arriving when it is downloaded, which is what a stalled server looks like from the outside. There is enough text here for the page to read like an article to the clipper.</p>
+<p><img src="/pic/fast.png" alt="Quick"></p>
+<p><img src="/pic/slow.png" alt="Stalled"></p>
+<p>A saved note must not wait for that second picture forever, and nothing half-finished may be left behind.</p>
+</article>
+</body>
+</html>

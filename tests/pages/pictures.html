@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A Gallery of Tide Dials | Harbor Notes</title>
+<!--
+  For "Save a clip's images next to the note". The test server (tests/harness.py, PICTURES) answers the
+  /pic/ addresses: every picture is one pixel of its own color, so a saved file can be told from the
+  others. Two of the ten never arrive: one is missing, one is a web page.
+-->
+</head>
+<body>
+<article>
+<h1>A Gallery of Tide Dials</h1>
+<p>The harbor office keeps a wall of tide dials, and this page shows them one after another. There is enough text here for the page to read like an article, which the clipper wants to see before it believes that it is one. The dials were drawn for the office over many years and have hung there ever since.</p>
+<p><img src="/pic/dial.png" alt="The brass dial"></p>
+<p>A picture whose address has no file ending: <img src="/pic/photo?size=large" alt="No ending"></p>
+<p>Two with the same file name in different folders: <img src="/pic/a/same.png" alt="First of the same name"> <img src="/pic/b/same.png" alt="Second of the same name"></p>
+<p>The brass dial once more: <img src="/pic/dial.png" alt="The brass dial, again"></p>
+<p>From another site: <img src="http://excerpt-frame.test:8961/pic/other.png" alt="From elsewhere"></p>
+<p>Inside a link: <a href="/downloads/dials.pdf"><img src="/pic/thumb (small).png" alt="A [linked] thumbnail"></a></p>
+<p>Gone from the server: <img src="/pic/gone.png" alt="Missing"></p>
+<p>A web page where a picture should be: <img src="/pic/page.png" alt="Not a picture"></p>
+<p>Served only to the page that shows it: <img src="/pic/guarded.png" alt="Guarded"></p>
+<p>A photograph without a file ending: <img src="/pic/jpeg-no-ending" alt="Photograph"></p>
+<p>And one written out as an example, which is text and not a picture:</p>
+<pre><code class="language-md">![The brass dial](http://127.0.0.1:8961/pic/dial.png)</code></pre>
+<p>The office is open on weekdays, and the dials can be seen during those hours by anyone who asks at the desk.</p>
+</article>
+</body>
+</html>

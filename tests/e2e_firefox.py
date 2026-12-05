@@ -2,7 +2,7 @@
 
   python -m pip install selenium pillow      (once, ideally in a venv)
   python tools/release.py build
-  python tests/e2e_firefox.py [main] [ask] [idle] [obsidian]
+  python tests/e2e_firefox.py [main] [ask] [idle] [obsidian] [link] [images]
 
 Loads the built zip as a temporary add-on in throwaway profiles, serves
 tests/pages on 127.0.0.1:8961 and compares the Markdown that comes out with the
@@ -24,8 +24,12 @@ Sessions (all run when none is named):
   idle   the background page asleep before every action, as it usually is
   obsidian  Send to Obsidian, with a stand-in registered for obsidian:// links in the
          throwaway profile (Obsidian is not installed on the test machine)
+  link   Copy page link (popup, Alt+Shift+L) and "Copy link as Markdown" on links
+  images Save a clip's images next to the note: Firefox's permission question is
+         answered for real; the pictures come from the test server (tests/harness.py)
 """
 import datetime
+import json
 import os
 import re
 import shutil
@@ -37,7 +41,7 @@ from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 
-from harness import (ADDON_ID, EXT, ROOT, Fx, Server, big_markdown, unpack_build, wait)
+from harness import (ADDON_ID, EXT, PICTURES, ROOT, Fx, Server, big_markdown, png, unpack_build, wait)
 
 PORT = 8961
 BASE = f"http://127.0.0.1:{PORT}"
@@ -59,7 +63,8 @@ def check(name, ok, detail=""):
 
 
 def expected(name):
-    return (ROOT / "tests" / "expected" / name).read_text(encoding="utf-8").replace("{BASE}", BASE)
+    return (ROOT / "tests" / "expected" / name).read_text(encoding="utf-8").replace("{BASE}", BASE) \
+        .replace("{OTHER}", f"http://{OTHER_HOST}:{PORT}")
 
 
 def same(name, got, want):
@@ -76,7 +81,10 @@ def same(name, got, want):
 
 def clear_downloads(fx):
     for p in fx.downloads.iterdir():
-        p.unlink()
+        if p.is_dir():
+            shutil.rmtree(p)
+        else:
+            p.unlink()
 
 
 def grant(fx):
@@ -696,6 +704,522 @@ def session_idle(unpacked, srv):
         wait(lambda: fx.panel_eval("content.document.getElementById('copy').disabled") is False, 8)
         same("idle: the popup wakes it for its preview", fx.panel_eval("content.document.getElementById('preview').value"), SELECTIONS[0][2])
         fx.close_panel()
+        fx.select("")
+        check("idle: asleep before the link shortcut", asleep())
+        fx.clear_clipboard()
+        fx.shortcut("l")
+        same("idle: Alt+Shift+L wakes it and the page's link is copied", fx.copied(), LINK)
+        fx.open(srv.url("title.html"))
+        check("idle: asleep before a link is right-clicked", asleep())
+        fx.clear_clipboard()
+        check("idle: the entry for links is there", fx.menu_click("#plain", MENU_LINK) is True)
+        same("idle: and the link is copied", fx.copied(), f"[How tidal clocks work]({BASE}/article.html)")
+    finally:
+        fx.quit()
+
+
+MENU_LINK = "Copy link as Markdown"
+LINK = f"[{TITLE}]({BASE}/article.html)"
+TRICKY_TITLE = "Notes on \\*args, \\[brackets\\], snake_case, \\_private\\_ & the \\<template> tag: 100% \"done\"?"
+OTHER = f"http://{OTHER_HOST}:{PORT}"
+GALLERY = "A Gallery of Tide Dials"
+GALLERY_DIR = "A%20Gallery%20of%20Tide%20Dials.assets"  # the folder's name as a Markdown address
+
+
+def as_address(name):
+    """A file or folder name the way Excerpt writes it into a Markdown address."""
+    return re.sub(r"[%#?()<>\[\]\s]", lambda m: "%%%02X" % ord(m.group(0)), name)
+
+
+# The eight pictures of pictures.html that arrive: file next to the note, and the address the server answers on.
+GALLERY_FILES = {
+    "dial.png": "/pic/dial.png", "photo.png": "/pic/photo", "same.png": "/pic/a/same.png", "same-2.png": "/pic/b/same.png",
+    "other.png": "/pic/other.png", "thumb (small).png": "/pic/thumb (small).png", "guarded.png": "/pic/guarded.png",
+    "jpeg-no-ending.jpg": "/pic/jpeg-no-ending",
+}
+
+# (text, address, the Markdown link that must come out)
+LINK_CASES = [
+    ("How Tidal Clocks Work", "https://example.com/tidal", "[How Tidal Clocks Work](https://example.com/tidal)"),
+    ("a [b] *c* `d` e\\f", "https://e.com/", "[a \\[b\\] \\*c\\* \\`d\\` e\\\\f](https://e.com/)"),
+    ("snake_case and __init__.py", "https://e.com/", "[snake_case and \\_\\_init\\_\\_.py](https://e.com/)"),
+    ("_private_ field", "https://e.com/", "[\\_private\\_ field](https://e.com/)"),
+    ("The <template> element, and a < b", "https://e.com/", "[The \\<template> element, and a < b](https://e.com/)"),
+    ("Tide", "https://en.wikipedia.org/wiki/Tide_(disambiguation)?a=b c",
+     "[Tide](https://en.wikipedia.org/wiki/Tide_%28disambiguation%29?a=b%20c)"),
+    ("  A\n  title\twith   gaps ", "https://e.com/", "[A title with gaps](https://e.com/)"),
+    ("", "https://e.com/x", "<https://e.com/x>"),
+    ("https://e.com/x", "https://e.com/x", "<https://e.com/x>"),
+    ("Title", "", ""),
+    ("", "not a url", "[not a url](not%20a%20url)"),
+    ("Add-ons Manager", "about:addons", "[Add-ons Manager](about:addons)"),
+]
+
+
+def tree(fx):
+    """Every saved file, as its path inside the downloads folder."""
+    return sorted(str(p.relative_to(fx.downloads)).replace(os.sep, "/") for p in fx.downloads.rglob("*") if p.is_file())
+
+
+def listed(fx):
+    """File names in Firefox's list of downloads (asked from the add-on's page, which may look once it has the permission)."""
+    got = fx.api("return (await browser.downloads.search({})).map((i) => i.filename.split(/[\\\\/]/).pop());")
+    return sorted(got) if isinstance(got, list) else got
+
+
+def fetched(srv, since=0):
+    """Paths Firefox's download manager asked the test server for, in order, with the Referer it sent."""
+    return [(path, referer) for path, referer, download in srv.pictures[since:] if download]
+
+
+def popup_height(fx):
+    fx.to_ext()
+    return fx.d.execute_script("return document.body.offsetHeight")
+
+
+def session_link(unpacked, srv):
+    """Copy a Markdown link: to the page (popup, shortcut) and to a link on a page (right-click menu)."""
+    fx = Fx(unpacked, hosts=[OTHER_HOST])
+    d = fx.d
+    try:
+        # ------------------------------------------------ the popup, opened for real
+        fx.open(srv.url("article.html"))
+        before_html = fx.js("return document.documentElement.outerHTML")
+        fx.click_toolbar_button()
+        wait(fx.panel_url, 5)
+        shown = wait(lambda: fx.panel_eval("content.document.getElementById('linkText').textContent") == LINK, 6)
+        check("real popup: shows the page as a Markdown link, named like the clip and not like the tab", shown is True,
+              fx.panel_eval("content.document.getElementById('linkText').textContent"))
+        size = fx.panel_eval("[content.document.body.offsetHeight, content.scrollMaxY]")
+        check("real popup: with the link row it fits in Firefox's 600px without scrolling",
+              isinstance(size, list) and size[0] <= 600 and size[1] == 0, size)
+        check("real popup: Copy still has the focus, so Enter copies the clip as before",
+              fx.panel_eval("content.document.activeElement && content.document.activeElement.id") == "copy")
+        fx.clear_clipboard()
+        fx.focus_panel()
+        fx.chrome("""
+          const b = document.querySelector("browser.webextension-popup-browser");
+          b.messageManager.loadFrameScript("data:," + encodeURIComponent("content.document.getElementById('copyLink').focus();"), false);
+        """)
+        wait(lambda: fx.panel_eval("content.document.activeElement && content.document.activeElement.id") == "copyLink", 3)
+        fx.press(Keys.ENTER)
+        same("real popup: Copy page link puts the link on the clipboard", fx.copied(), LINK)
+        check("real popup: and says so", wait(lambda: "Copied page link as Markdown" in (fx.panel_eval("content.document.getElementById('toast').textContent") or ""), 3))
+        fx.close_panel()
+
+        # ------------------------------------------------ the popup as a tab
+        fx.popup()
+        wait(lambda: d.find_element(By.ID, "copyLink").is_enabled(), 5)
+        button = d.find_element(By.ID, "copyLink")
+        check("popup: the link row shows the link, and the button's tooltip names the shortcut",
+              d.find_element(By.ID, "linkText").text == LINK and wait(lambda: "Alt+Shift+L" in button.get_attribute("title"), 3) is True,
+              (d.find_element(By.ID, "linkText").text, button.get_attribute("title")))
+        check("popup: the help line is as short as before, one line", d.find_element(By.ID, "hint").size["height"] < 24
+              and d.find_element(By.ID, "hint").text == "Without this popup: right-click a page or a selection, or press Alt+Shift+M.",
+              d.find_element(By.ID, "hint").text)
+        fx.clear_clipboard()
+        fx.to_ext()
+        button.click()
+        same("popup: Copy page link copies it", fx.copied(), LINK)
+        fx.to_ext()
+        check("popup: button and toast confirm",
+              "Copied" in button.text and d.find_element(By.ID, "toast").text == "✓ Copied page link as Markdown",
+              (button.text, d.find_element(By.ID, "toast").text))
+        check("a copied link is not counted as a clip", fx.clips() == 0, fx.clips())
+
+        # Room: Firefox shows 600px of a popup. The states that add a line of their own.
+        base = popup_height(fx)
+        d.execute_script("document.getElementById('obsidianNote').hidden = false;")
+        sent = popup_height(fx)
+        d.execute_script("const n = document.getElementById('note'); n.hidden = false;"
+                         "n.textContent = 'Nothing here reads like an article, so this is the whole page.';")
+        both = popup_height(fx)
+        d.execute_script("document.getElementById('obsidianNote').hidden = true; document.getElementById('note').hidden = true;"
+                         "const e = document.getElementById('error'); e.hidden = false;"
+                         "e.textContent = \"Firefox doesn't let add-ons read this page. Open a regular website and try again.\";")
+        error = popup_height(fx)
+        hint_gone = not d.find_element(By.ID, "hint").is_displayed()
+        d.execute_script("document.getElementById('error').hidden = true;")
+        check("popup: fits in 600px, also after Send to Obsidian, with the whole-page note and with an error",
+              max(base, sent, both, error) <= 600 and hint_gone and d.find_element(By.ID, "hint").is_displayed(),
+              {"base": base, "sent": sent, "both": both, "error": error})
+
+        got = d.execute_script("return arguments[0].map(([t, u]) => ExcerptLink.markdown(t, u));", [[t, u] for t, u, _ in LINK_CASES])
+        wrong = [(t, u, g) for (t, u, want), g in zip(LINK_CASES, got) if g != want]
+        check(f"link text and address are made safe for Markdown ({len(LINK_CASES)} cases)", not wrong, wrong)
+
+        # ------------------------------------------------ the shortcut, pressed for real
+        fx.clear_clipboard()
+        fx.shortcut("l")
+        same("shortcut: Alt+Shift+L copies a link to the page", fx.copied(), LINK)
+        check("shortcut: the page confirms it", wait(lambda: fx.toast() == "✓ Copied page link as Markdown", 4),
+              (fx.toast() or "").encode("ascii", "replace").decode())
+        check("shortcut: the confirmation goes away, and the page is as it was",
+              wait(lambda: fx.toast() is None, 5) and fx.js("return document.documentElement.outerHTML") == before_html)
+        fx.select(SELECTIONS[0][1])
+        fx.clear_clipboard()
+        fx.shortcut("l")
+        same("shortcut: with text selected it is still the page's link", fx.copied(), LINK)
+        fx.select("")
+        check("still no clip counted", fx.clips() == 0, fx.clips())
+        check("no access to websites and no new permission for any of this",
+              (lambda p: p.get("origins") == [] and sorted(p.get("permissions", [])) == ["activeTab", "menus", "scripting", "storage"])(
+                  fx.api("return (await browser.permissions.getAll());")))
+
+        # ------------------------------------------------ links on a page, right-clicked for real
+        fx.open(srv.url("title.html"))
+        check("no access to this page yet", fx.has_active_tab() is False)
+        links = [
+            ("a plain link", "#plain", f"[How tidal clocks work]({BASE}/article.html)"),
+            ("a link with Markdown characters in its text and its address", "#marked",
+             f"[A \\[bracketed\\] \\*starred\\* link]({BASE}/links.html?q=%28a%20b%29#top)"),
+            ("a link whose text is its address", "#bare", f"<{BASE}/extras.html>"),
+            ("a picture that is a link takes the picture's description", "#picture img", f"[The brass dial]({BASE}/gallery.html)"),
+            ("a mail link", "#mail", "[Write to the harbor office](mailto:harbor@example.com)"),
+        ]
+        for name, css, want in links:
+            wait(lambda: fx.toast() is None, 5)
+            labels = fx.menu_labels(css)
+            fx.clear_clipboard()
+            fx.menu_click(css, MENU_LINK)
+            got = fx.copied()
+            same("menu: " + name, got, want)
+            if css == "#plain":
+                check("menu: on a link there is one entry, Copy link", labels == [MENU_LINK], labels)
+                check("menu: the page confirms it", wait(lambda: fx.toast() == "✓ Copied link as Markdown", 4),
+                      (fx.toast() or "").encode("ascii", "replace").decode())
+        fx.select("sel.selectAllChildren(document.body);")
+        labels = fx.menu_labels("#plain")
+        check("menu: a link inside selected text offers both, the selection and the link", sorted(labels) == sorted([MENU_SELECTION, MENU_LINK]), labels)
+        fx.select("")
+        labels = fx.menu_labels("p")
+        check("menu: next to the links, on the page itself, it is Clip page alone as before", labels == [MENU_PAGE], labels)
+        wait(lambda: fx.toast() is None, 5)
+        fx.clear_clipboard()
+        fx.shortcut("l")
+        same("shortcut: a title full of Markdown characters is copied so that it reads as plain text",
+             fx.copied(), f"[{TRICKY_TITLE}]({BASE}/title.html)")
+        check("nothing was clipped or counted along the way", fx.clips() == 0, fx.clips())
+
+        # ------------------------------------------------ a link inside a frame from another site
+        fx.open(srv.url("frames.html"))
+        fx.js(f"document.getElementById('cross').src = 'http://{OTHER_HOST}:{PORT}/frame-inner.html';")
+        time.sleep(1.0)
+        for frame, host in (("#same", BASE), ("#cross", OTHER)):
+            wait(lambda: fx.toast() is None, 5)
+            fx.clear_clipboard()
+            ok = fx.menu_click("#framelink", MENU_LINK, frame=frame)
+            same(f"frames: a link inside {frame} is copied with the frame's own address", fx.copied(), f"[A link inside the frame]({host}/article.html)")
+            check(f"frames: the entry was there in {frame}, and the page around it confirms",
+                  ok is True and wait(lambda: fx.toast() == "✓ Copied link as Markdown", 4) is True)
+
+        # ------------------------------------------------ a page Firefox keeps add-ons out of
+        fx.open("about:addons")
+        grant(fx)
+        fx.popup(wait_ready=False)
+        wait(lambda: d.find_element(By.ID, "error").is_displayed(), 6)
+        check("blocked page: no clip, but its link can still be copied",
+              wait(lambda: d.find_element(By.ID, "linkText").text == "[Add-ons Manager](about:addons)", 5) is True
+              and d.find_element(By.ID, "copyLink").is_enabled() and not d.find_element(By.ID, "copy").is_enabled(),
+              d.find_element(By.ID, "linkText").text)
+        check("blocked page: the popup with its explanation still fits in 600px", popup_height(fx) <= 600, popup_height(fx))
+        fx.clear_clipboard()
+        fx.shortcut("l")
+        same("blocked page: the shortcut copies the link all the same", fx.copied(), "[Add-ons Manager](about:addons)")
+        check("blocked page: with no page to show it in, the toolbar button confirms with a check mark", wait(lambda: fx.badge() == "✓", 3),
+              (fx.badge() or "").encode("ascii", "replace").decode())
+        check("blocked page: and it clears itself", wait(lambda: fx.badge() == "", 5))
+    finally:
+        fx.quit()
+
+
+def session_images(unpacked, srv):
+    """Save a clip's images next to the note. Firefox's own question about downloads is answered for real."""
+    fx = Fx(unpacked, hosts=[OTHER_HOST], prefs={"security.notification_enable_delay": 0})
+    d = fx.d
+    plain = expected("pictures.md")
+    saved = expected("pictures-saved.md")
+    note = GALLERY + ".md"
+    folder = GALLERY + ".assets"
+
+    def allowed():
+        return fx.api("return await browser.permissions.contains({permissions: ['downloads']});")
+
+    def setting(name):
+        return fx.api(f"return (await ExcerptSettings.load())[{json.dumps(name)}];")
+
+    def options():
+        fx.to_ext()
+        d.get(f"{EXT}/options/options.html")
+        wait(lambda: d.find_element(By.ID, "saveEg").text != "", 5)
+
+    def save_in_popup(page=None, mode=None, timeout=10):
+        """Open the popup on the page, press Save, and hand back the toast it ends with."""
+        if page:
+            fx.open(srv.url(page))
+            grant(fx)
+        fx.popup()
+        if mode:
+            fx.popup_mode(mode)
+        fx.to_ext()
+        d.find_element(By.ID, "save").click()
+        wait(lambda: d.find_element(By.ID, "toast").text.startswith(("✓ Saved", "Could not")), timeout)
+        return d.find_element(By.ID, "toast").text
+
+    try:
+        # ------------------------------------------------ settings: off, asked, refused, allowed
+        fx.to_ext()
+        wait(lambda: d.find_element(By.ID, "saveEg").text != "", 5)
+        box = d.find_element(By.ID, "saveImages")
+        check("settings: saving images is off for a new user, and its folder box is switched off with it",
+              not box.is_selected() and not d.find_element(By.ID, "saveFolder").is_enabled()
+              and d.find_element(By.ID, "saveEg").text.startswith("Off: Save writes the note alone"), d.find_element(By.ID, "saveEg").text)
+        check("no permission to download files until the user asks for this",
+              allowed() is False and fx.api("return typeof (await browser.runtime.getBackgroundPage()).browser.downloads;") == "undefined")
+        fx.to_ext()
+        box.click()
+        p = wait(lambda: fx.permission_prompt(), 8)
+        texts = " | ".join(p["texts"]) if isinstance(p, dict) else ""
+        check("settings: ticking the box makes Firefox ask, and the question is about downloads only",
+              "ownload" in texts and "website" not in texts.lower() and "all your data" not in texts.lower(), texts)
+        fx.answer_permission(False)
+        fx.to_ext()
+        check("settings: refused, the box is off again and says why",
+              wait(lambda: d.find_element(By.ID, "saveImagesNote").is_displayed(), 5) is True and not box.is_selected()
+              and d.find_element(By.ID, "saveImagesNote").text.startswith("Not turned on:")
+              and allowed() is False and setting("saveImages") is False, d.find_element(By.ID, "saveImagesNote").text)
+        fx.to_ext()
+        box.click()
+        wait(lambda: fx.permission_prompt(), 8)
+        fx.answer_permission(True)
+        check("settings: allowed, it is on", wait(lambda: setting("saveImages") is True, 5) is True and allowed() is True)
+        fx.to_ext()
+        check("settings: the box stays ticked, the folder box opens, and an example says where things go",
+              wait(lambda: d.find_element(By.ID, "saveFolder").is_enabled(), 4) is True and box.is_selected()
+              and not d.find_element(By.ID, "saveImagesNote").is_displayed()
+              and d.find_element(By.ID, "saveEg").text == f'A clip of "{TITLE}" is saved as {TITLE}.md in your downloads folder, '
+              f"with its pictures in the folder {TITLE}.assets next to it.", d.find_element(By.ID, "saveEg").text)
+        perms = fx.api("return (await browser.permissions.getAll());")
+        check("the one new permission is downloads; still no access to websites",
+              perms.get("origins") == [] and sorted(perms.get("permissions", [])) == ["activeTab", "downloads", "menus", "scripting", "storage"], perms)
+
+        # ------------------------------------------------ the helpers, in the real background page
+        cases = {
+            "safe": ['a"b%c*d/e:f<g>h?i\\j|k', "  ..Title.. . ", "con", "NUL.md", "console", "Tom's Tide, notes #1 (draft) & more!",
+                     "a\u200b\u00adb\u00a0c\td"],
+            "names": ["https://e.com/img/photo.JPG", "https://e.com/a/dial.svg?v=3#x", "https://e.com/My%20Photo%20(1).png",
+                      "https://e.com/user-attachments/assets/3f2c-99", "https://e.com/", "https://e.com/1*abc:def%25.png",
+                      "https://e.com/50%zz.gif", "https://e.com/con.png"],
+            "kinds": ["image/png", "image/svg+xml; charset=utf-8", "image/heic", "", "application/octet-stream", "text/html", "application/json"],
+            "referers": [["https://e.com/a/b?x=1#frag", "https://e.com/img/a.png"], ["https://e.com/a/b?x=1", "https://cdn.other.com/a.png"],
+                         ["https://e.com/a", "http://e.com/a.png"], ["file:///C:/x.html", "https://e.com/a.png"],
+                         ["https://user:pw@e.com/a", "https://e.com/a.png"]],
+            "text": "![a](https://e.com/a.png) `![b](https://e.com/a.png)`\n```\n![c](https://e.com/a.png)\n```\n[d](https://e.com/a.png) ![e \\[x\\]](https://e.com/a.png)",
+            "messages": [[0, 0], [3, 3], [1, 1], [2, 5], [0, 4], [0, 1]],
+        }
+        units = fx.api(f"""
+          const bg = await browser.runtime.getBackgroundPage();
+          const c = {json.dumps(cases)};
+          return {{
+            safe: c.safe.map((s) => bg.safeName(s)),
+            names: c.names.map((s) => {{ const n = bg.imageName(s); return n.stem + "|" + n.ext; }}),
+            kinds: c.kinds.map((s) => {{ const k = bg.kindOf(s); return k.ok + "|" + k.ext; }}),
+            referers: c.referers.map(([p, i]) => bg.refererFor(p, i)),
+            text: bg.mapImages(c.text, (a) => "X"),
+            messages: c.messages.map(([images, wanted]) => bg.savedMessage({{ name: "T.md", images, wanted }})),
+          }};""")
+        want = {
+            "safe": ["a b c d e f g h i j k", "Title", "_con", "_NUL.md", "console", "Tom's Tide, notes #1 (draft) & more!", "a b c d"],
+            "names": ["photo|.jpg", "dial|.svg", "My Photo (1)|.png", "3f2c-99|", "image|", "1-abc-def|.png", "50-zz|.gif", "_con|.png"],
+            "kinds": ["true|png", "true|svg", "true|", "true|", "true|", "false|", "false|"],
+            "referers": ["https://e.com/a/b?x=1", "https://e.com/", None, None, "https://e.com/a"],
+            "text": "![a](X) `![b](https://e.com/a.png)`\n```\n![c](https://e.com/a.png)\n```\n[d](https://e.com/a.png) ![e \\[x\\]](X)",
+            "messages": ["Saved T.md", "Saved with its 3 images: T.md", "Saved with its image: T.md", "Saved with 2 of 5 images: T.md",
+                         "Saved, but its 4 images could not be fetched: T.md", "Saved, but its image could not be fetched: T.md"],
+        }
+        for key in want:
+            check(f"helpers: {key}", isinstance(units, dict) and units.get(key) == want[key], isinstance(units, dict) and units.get(key))
+
+        # ------------------------------------------------ Save in the popup
+        fx.open(srv.url("pictures.html"))
+        grant(fx)
+        before_html = fx.js("return document.documentElement.outerHTML")
+        fx.popup()
+        same("popup: the preview is as always, pictures as web addresses", fx.preview(), plain)
+        mark = len(srv.pictures)
+        fx.to_ext()
+        d.find_element(By.ID, "save").click()
+        same("save: the note points at the pictures next to it", fx.saved(note, 12), saved.replace("{A}", GALLERY_DIR))
+        fx.to_ext()
+        check("save: the popup says how many pictures came along",
+              wait(lambda: d.find_element(By.ID, "toast").text == f"✓ Saved with 8 of 10 images: {note}", 4) is True, d.find_element(By.ID, "toast").text)
+        check("save: the note, and a folder named after it with the eight pictures",
+              tree(fx) == sorted([note] + [f"{folder}/{name}" for name in GALLERY_FILES]), tree(fx))
+        wrong = [name for name, path in GALLERY_FILES.items()
+                 if not (fx.downloads / folder / name).exists() or (fx.downloads / folder / name).read_bytes() != png(*PICTURES[path][1])]
+        check("save: every file is the picture its name says, byte for byte", not wrong, wrong)
+        asked = fetched(srv, mark)
+        paths = [p for p, _ in asked]
+        check("save: each picture was fetched once, also the one the page shows twice",
+              all(paths.count(p) == 1 for p in ("/pic/dial.png", "/pic/a/same.png", "/pic/b/same.png", "/pic/other.png",
+                                               "/pic/thumb (small).png", "/pic/guarded.png", "/pic/gone.png", "/pic/page.png")), paths)
+        check("save: a picture without a file ending is fetched again under the right one only when the guess (jpg) was wrong",
+              paths.count("/pic/photo") == 2 and paths.count("/pic/jpeg-no-ending") == 1, paths)
+        referers = dict(asked)
+        check("save: a picture of the same site is told the page, one from elsewhere only the site",
+              referers.get("/pic/dial.png") == f"{BASE}/pictures.html" and referers.get("/pic/other.png") == f"{BASE}/", referers)
+        check("save: Firefox's list of downloads shows the note, not its pictures", wait(lambda: listed(fx) == [note], 4), listed(fx))
+        check("save: counted as one clip, and the page is as it was",
+              wait(lambda: fx.clips() == 1, 3) is True and fx.js("return document.documentElement.outerHTML") == before_html, fx.clips())
+
+        # ---- the same page again: nothing is overwritten
+        fx.to_ext()
+        d.find_element(By.ID, "save").click()
+        again = GALLERY + "(1).md"
+        numbered = re.sub(r"\{A\}/([^)]*?)(\.\w+)\)", r"{A}/\1%281%29\2)", saved).replace("{A}", GALLERY_DIR)
+        same("save again: Firefox numbers the second note and its pictures, and the note points at its own", fx.saved(again, 12), numbered)
+        check("save again: the first note and its pictures are untouched",
+              (fx.downloads / note).read_text(encoding="utf-8") == saved.replace("{A}", GALLERY_DIR) and len(tree(fx)) == 18
+              and (fx.downloads / folder / "dial(1).png").exists(), tree(fx))
+        clear_downloads(fx)
+
+        # ---- what the user took out of the preview is not fetched
+        fx.popup()
+        fx.to_ext()
+        edited = plain.replace(f"From another site: ![From elsewhere]({OTHER}/pic/other.png)\n\n", "") + "My own note.\n"
+        d.execute_script("const p = document.getElementById('preview'); p.value = arguments[0]; p.dispatchEvent(new Event('input'));", edited)
+        mark = len(srv.pictures)
+        d.find_element(By.ID, "save").click()
+        want = saved.replace("{A}", GALLERY_DIR).replace(f"From another site: ![From elsewhere]({GALLERY_DIR}/other.png)\n\n", "") + "My own note.\n"
+        same("edited: Save takes the text as the user left it", fx.saved(note, 12), want)
+        check("edited: a picture that was taken out is not fetched",
+              "/pic/other.png" not in [p for p, _ in fetched(srv, mark)] and f"{folder}/other.png" not in tree(fx) and len(tree(fx)) == 8, tree(fx))
+        fx.to_ext()
+        check("edited: and the count follows", wait(lambda: d.find_element(By.ID, "toast").text == f"✓ Saved with 7 of 9 images: {note}", 4) is True,
+              d.find_element(By.ID, "toast").text)
+        clear_downloads(fx)
+
+        # ------------------------------------------------ a folder of the user's choice
+        options()
+        field = d.find_element(By.ID, "saveFolder")
+        field.send_keys("Clips\\Web: 2026/")
+        d.execute_script("document.getElementById('saveFolder').blur();")  # the field is left: it shows what was kept
+        check("settings: the folder is cleaned up to something every system takes",
+              wait(lambda: setting("saveFolder") == "Clips/Web 2026", 4) is True and wait(lambda: field.get_attribute("value") == "Clips/Web 2026", 3) is True
+              and "the folder Clips/Web 2026 in your downloads" in d.find_element(By.ID, "saveEg").text,
+              (setting("saveFolder"), d.find_element(By.ID, "saveEg").text))
+        said = save_in_popup()
+        check("folder: note and pictures go into it", wait(lambda: f"Clips/Web 2026/{note}" in tree(fx), 6) is True
+              and tree(fx) == sorted([f"Clips/Web 2026/{note}"] + [f"Clips/Web 2026/{folder}/{name}" for name in GALLERY_FILES])
+              and said == f"✓ Saved with 8 of 10 images: {note}", (said, tree(fx)))
+        same("folder: the note still points at the folder right next to it",
+             (fx.downloads / "Clips/Web 2026" / note).read_text(encoding="utf-8"), saved.replace("{A}", GALLERY_DIR))
+        fx.settings(saveFolder="")
+        clear_downloads(fx)
+
+        # ------------------------------------------------ the right-click menu and the shortcut, set to save
+        fx.settings(quickAction="save")
+        fx.clear_clipboard()
+        fx.menu_click("h1", MENU_PAGE)
+        same("menu: Clip page saves the note with its pictures", fx.saved(note, 12), saved.replace("{A}", GALLERY_DIR))
+        check("menu: the page says what was saved", wait(lambda: fx.toast() == f"✓ Saved with 8 of 10 images: {note}", 5),
+              (fx.toast() or "").encode("ascii", "replace").decode())
+        check("menu: eight pictures again, and the clipboard is left alone", len(tree(fx)) == 9 and fx.clipboard() is None, tree(fx))
+        clear_downloads(fx)
+        wait(lambda: fx.toast() is None, 5)
+        fx.select("const r = document.createRange(); r.selectNode(document.querySelector('a[href$=\".pdf\"]').parentNode); sel.addRange(r);")
+        fx.shortcut()
+        same("shortcut: a selection is saved with the one picture in it", fx.saved(note, 12),
+             f"Inside a link: [![A \\[linked\\] thumbnail]({GALLERY_DIR}/thumb%20%28small%29.png)]({BASE}/downloads/dials.pdf)\n")
+        check("shortcut: and only that picture is fetched", tree(fx) == sorted([note, f"{folder}/thumb (small).png"]), tree(fx))
+        check("shortcut: the page says so", wait(lambda: fx.toast() == f"✓ Saved with its image: {note}", 5),
+              (fx.toast() or "").encode("ascii", "replace").decode())
+        fx.select("")
+        fx.settings(quickAction="copy")
+        clear_downloads(fx)
+
+        # ------------------------------------------------ a title with characters Firefox's downloads refuse
+        said = save_in_popup("title.html")
+        odd = "Notes on args, brackets , snake_case, _private_ & the template tag 100 done"
+        check("odd title: the note is saved under a name Firefox takes, with its picture",
+              tree(fx) == sorted([odd + ".md", odd + ".assets/dial.png"]) and said == f"✓ Saved with its image: {odd}.md", (said, tree(fx)))
+        check("odd title: and points at it", wait(lambda: (fx.downloads / (odd + ".md")).exists(), 3) is True
+              and f"[![The brass dial]({as_address(odd)}.assets/dial.png)]({BASE}/gallery.html)" in (fx.downloads / (odd + ".md")).read_text(encoding="utf-8"),
+              (fx.downloads / (odd + ".md")).read_text(encoding="utf-8")[-260:] if (fx.downloads / (odd + ".md")).exists() else None)
+        clear_downloads(fx)
+
+        # ------------------------------------------------ a picture that never finishes
+        slow = "Two Pictures, One of Them Slow"
+        fx.open(srv.url("slow.html"))
+        grant(fx)
+        fx.popup()
+        fx.to_ext()
+        started = time.time()
+        d.find_element(By.ID, "save").click()
+        busy = wait(lambda: d.find_element(By.ID, "save").text == "Saving..." and not d.find_element(By.ID, "save").is_enabled(), 3)
+        text = fx.saved(slow + ".md", 30)
+        took = time.time() - started
+        check("slow picture: the button says it is busy meanwhile", busy is True)
+        same("slow picture: the note is saved without it, that one keeps its web address", text,
+             expected("slow-saved.md").replace("{A}", as_address(slow) + ".assets"))
+        fx.to_ext()
+        check("slow picture: after about 15 seconds, and the popup says one of two",
+              12 <= took <= 22 and wait(lambda: d.find_element(By.ID, "toast").text == f"✓ Saved with 1 of 2 images: {slow}.md", 4) is True,
+              (round(took, 1), d.find_element(By.ID, "toast").text))
+        check("slow picture: nothing half-fetched is left on disk or in Firefox's list",
+              wait(lambda: tree(fx) == sorted([slow + ".md", slow + ".assets/fast.png"]), 4) is True and slow + ".md" in listed(fx)
+              and not any("slow" in n and n.endswith(".png") for n in listed(fx)), (tree(fx), listed(fx)))
+        check("slow picture: the button is back", d.find_element(By.ID, "save").is_enabled() and "Saving" not in d.find_element(By.ID, "save").text)
+        clear_downloads(fx)
+
+        # ------------------------------------------------ "Keep images" off
+        fx.settings(images=False)
+        options()
+        check("settings: with images switched off it says that there are none to save",
+              d.find_element(By.ID, "saveImagesNote").is_displayed() and '"Keep images" is off' in d.find_element(By.ID, "saveImagesNote").text,
+              d.find_element(By.ID, "saveImagesNote").text)
+        said = save_in_popup("pictures.html")
+        check("images off: the note is saved alone", tree(fx) == [note] and said == f"✓ Saved {note}"
+              # the one "![" left is the example inside the page's code block, which is text
+              and (fx.downloads / note).read_text(encoding="utf-8").count("![") == 1
+              and "```md\n![The brass dial](" in (fx.downloads / note).read_text(encoding="utf-8"), (said, tree(fx)))
+        fx.settings(images=True)
+        clear_downloads(fx)
+
+        # ------------------------------------------------ the permission taken back in Firefox itself
+        options()
+        check("settings: on, before it is taken back", d.find_element(By.ID, "saveImages").is_selected())
+        fx.api("return await browser.permissions.remove({permissions: ['downloads']});")
+        fx.to_ext()
+        check("taken back: the settings page shows it as off, though the choice is remembered",
+              wait(lambda: not d.find_element(By.ID, "saveImages").is_selected(), 4) is True and setting("saveImages") is True
+              and d.find_element(By.ID, "saveEg").text.startswith("Off:"), d.find_element(By.ID, "saveEg").text)
+        said = save_in_popup()
+        same("taken back: Save writes the note alone, as it always did", fx.saved(note, 8), plain)
+        check("taken back: no folder, no pictures, the old message", tree(fx) == [note] and said == f"✓ Saved {note}", (said, tree(fx)))
+        clear_downloads(fx)
+        fx.settings(quickAction="save")
+        wait(lambda: fx.toast() is None, 5)
+        fx.menu_click("h1", MENU_PAGE)
+        same("taken back: the menu too", fx.saved(note, 8), plain)
+        check("taken back: with its old message", wait(lambda: fx.toast() == f"✓ Saved {note}", 4), (fx.toast() or "").encode("ascii", "replace").decode())
+        fx.settings(quickAction="copy")
+        clear_downloads(fx)
+
+        # ------------------------------------------------ on again, then off: the permission goes with it
+        options()
+        d.find_element(By.ID, "saveImages").click()
+        wait(lambda: fx.permission_prompt(), 8)
+        fx.answer_permission(True)
+        check("on again", wait(lambda: allowed() is True, 5) is True and wait(lambda: d.find_element(By.ID, "saveImages").is_selected(), 3) is True)
+        fx.to_ext()
+        d.find_element(By.ID, "saveImages").click()
+        check("switched off: the setting is off and Excerpt gives the permission back",
+              wait(lambda: allowed() is False, 5) is True and setting("saveImages") is False
+              and not d.find_element(By.ID, "saveFolder").is_enabled())
+        said = save_in_popup()
+        same("switched off: Save is the plain one again", fx.saved(note, 8), plain)
+        check("switched off: one file", tree(fx) == [note] and said == f"✓ Saved {note}", (said, tree(fx)))
     finally:
         fx.quit()
 
@@ -849,7 +1373,8 @@ def session_obsidian(unpacked, srv):
         fx.quit()
 
 
-SESSIONS = {"main": session_main, "ask": session_ask, "idle": session_idle, "obsidian": session_obsidian}
+SESSIONS = {"main": session_main, "ask": session_ask, "idle": session_idle, "obsidian": session_obsidian,
+            "link": session_link, "images": session_images}
 
 
 def check_more_addons(api):
