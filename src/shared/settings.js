@@ -66,6 +66,9 @@
   // What Obsidian puts in the note when it can not read the clipboard (it says so in its docs: e.g. on Linux).
   const OBSIDIAN_FALLBACK = "Excerpt put this clip on your clipboard, but Obsidian could not read it from there. "
     + "Paste it here with Ctrl+V (Cmd+V on a Mac).";
+  // The same for Firefox for Android, where a phone has no Ctrl+V.
+  const OBSIDIAN_FALLBACK_ANDROID = "Excerpt put this clip on your clipboard, but Obsidian could not read it from there. "
+    + "Paste it here: long-press and choose Paste.";
 
   /**
    * The obsidian:// address that asks Obsidian to make a note of a clip, as its
@@ -73,9 +76,10 @@
    * itself goes on the clipboard first and "clipboard" tells Obsidian to take
    * it from there, the way the official Obsidian Web Clipper does it: a long
    * article does not fit in an address. Only when the clipboard can not be used
-   * is the text passed as "content" instead.
+   * is the text passed as "content" instead. `android`: the note's fallback line
+   * tells how to paste on a phone.
    */
-  function obsidianUrl(fileName, settings, text) {
+  function obsidianUrl(fileName, settings, text, android) {
     const s = normalize(settings);
     const name = String(fileName || "clip.md").replace(/\.md$/i, "");
     const folder = obsidianFolder(s.obsidianFolder);
@@ -84,7 +88,7 @@
     if (s.obsidianVault) parts.push("vault=" + enc(s.obsidianVault));
     if (!s.obsidianOpen) parts.push("silent=true");
     if (typeof text === "string") parts.push("content=" + enc(text));
-    else parts.push("clipboard", "content=" + enc(OBSIDIAN_FALLBACK));
+    else parts.push("clipboard", "content=" + enc(android ? OBSIDIAN_FALLBACK_ANDROID : OBSIDIAN_FALLBACK));
     return "obsidian://new?" + parts.join("&");
   }
 
@@ -134,7 +138,7 @@
   }
 
   globalThis.ExcerptSettings = {
-    DEFAULTS, DEFAULT_TEMPLATE, PLACEHOLDERS, TEMPLATE_MAX, VAULT_MAX, FOLDER_MAX, OBSIDIAN_FALLBACK,
+    DEFAULTS, DEFAULT_TEMPLATE, PLACEHOLDERS, TEMPLATE_MAX, VAULT_MAX, FOLDER_MAX, OBSIDIAN_FALLBACK, OBSIDIAN_FALLBACK_ANDROID,
     normalize, load, save, obsidianFolder, obsidianUrl,
   };
 })();

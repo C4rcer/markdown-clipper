@@ -2,7 +2,7 @@
 
   python -m pip install selenium pillow      (once, ideally in a venv)
   python tools/release.py build
-  python tests/e2e_firefox.py [main] [ask] [idle] [obsidian] [link] [images]
+  python tests/e2e_firefox.py [main] [ask] [idle] [obsidian] [link] [images] [android]
 
 Loads the built zip as a temporary add-on in throwaway profiles, serves
 tests/pages on 127.0.0.1:8961 and compares the Markdown that comes out with the
@@ -27,6 +27,10 @@ Sessions (all run when none is named):
   link   Copy page link (popup, Alt+Shift+L) and "Copy link as Markdown" on links
   images Save a clip's images next to the note: Firefox's permission question is
          answered for real; the pictures come from the test server (tests/harness.py)
+  android  the popup and the settings page the way Firefox for Android runs them, as far
+         as desktop Firefox can show it: each in a frame at phone size whose
+         getPlatformInfo answers "android", without the right-click menu and the
+         shortcuts, from before the page's own scripts start
 """
 import datetime
 import json
@@ -197,6 +201,18 @@ def session_main(unpacked, srv):
         wait(lambda: fx.panel_eval("content.document.getElementById('copy').disabled") is False, 6)
         same("real popup: preview is the article as Markdown",
              fx.panel_eval("content.document.getElementById('preview').value"), article)
+        # In the real panel the viewport is as wide as the popup's body, so a phone rule such as
+        # @media (max-width: 500px) would widen the panel. Only this check, on the first real open, sees that.
+        widths = []
+
+        def still():
+            widths.append(fx.chrome("""
+              const b = document.querySelector("browser.webextension-popup-browser");
+              return b ? Math.round(b.getBoundingClientRect().width) : null;"""))
+            return len(widths) >= 3 and widths[-1] is not None and widths[-1] == widths[-2] == widths[-3]
+
+        wait(still, 6, 0.25)
+        check("real popup: the panel stays 460 px wide, no phone rule widens it", widths[-1:] == [460], widths[-4:])
         check("real popup: Copy has the focus, so Enter copies",
               fx.panel_eval("content.document.activeElement && content.document.activeElement.id") == "copy")
         fx.clear_clipboard()
@@ -228,6 +244,9 @@ def session_main(unpacked, srv):
               d.find_element(By.CSS_SELECTOR, '#mode button[data-mode="article"]').get_attribute("aria-checked") == "true")
         check("popup: Selection is switched off while nothing is selected",
               not d.find_element(By.CSS_SELECTOR, '#mode button[data-mode="selection"]').is_enabled())
+        check("popup: on desktop the button's tooltip says why, with no extra line (that is for Android)",
+              not d.find_element(By.ID, "selectionHint").is_displayed()
+              and d.find_element(By.CSS_SELECTOR, '#mode button[data-mode="selection"]').get_attribute("title") == "Select some text on the page first")
         check("popup: shows word and character counts", d.find_element(By.ID, "count").text == f"520 words \u00b7 {len(article):,} characters",
               d.find_element(By.ID, "count").text.encode("ascii", "replace").decode())
         check("popup: shows the file name", d.find_element(By.ID, "file").text == FILE, d.find_element(By.ID, "file").text)
@@ -379,6 +398,8 @@ def session_main(unpacked, srv):
         wait(lambda: d.find_element(By.ID, "shortcut").text == "Alt+Shift+M", 4)
         check("options: shows the shortcut", d.find_element(By.ID, "shortcut").text == "Alt+Shift+M")
         check("options: has the Ko-fi link", d.find_element(By.CSS_SELECTOR, "a[data-support]").get_attribute("href") == KOFI)
+        check("options: on desktop the cards for the menu and shortcut and for saved files are there",
+              d.find_element(By.ID, "quickCard").is_displayed() and d.find_element(By.ID, "filesCard").is_displayed())
         check_more_addons(fx.api)
         check_milestone_card(fx.api)
         checked = {n: d.find_element(By.CSS_SELECTOR, f'input[name="{n}"]:checked').get_attribute("value")
@@ -1373,8 +1394,271 @@ def session_obsidian(unpacked, srv):
         fx.quit()
 
 
+# What the popup and the settings page say on Firefox for Android in place of the desktop texts.
+ANDROID_SELECTION_HINT = "To clip part of the page, long-press to select text, then open Excerpt again."
+ANDROID_OBSIDIAN_NOTE = ("Handed to Obsidian, and the clip is on your clipboard. Nothing opened? Install the Obsidian app. "
+                         "Firefox may ask to open it when you go back to the page.")
+ANDROID_OBSIDIAN_ASK = ("The Obsidian app needs to be installed on this device. "
+                        "Firefox may ask to open it when you go back to the page you clipped.")
+ANDROID_FALLBACK = ("Excerpt put this clip on your clipboard, but Obsidian could not read it from there. "
+                    "Paste it here: long-press and choose Paste.")
+
+# Runs on a settings page in the second window (Fx.api). It loads an extension page in a frame and, as
+# soon as the frame's document has its root element (the moment Firefox gives a page of the add-on its
+# `browser`), makes browser.runtime.getPlatformInfo answer "android" and takes away the APIs Android
+# lacks. The page's own module scripts run only once the whole page is parsed, which is later; the
+# stand-in counts its calls in window.__android, so a check can tell that the page really asked it.
+ANDROID_FRAME_JS = """
+  const target = new URL(__PATH__, location.href).href;
+  const drop = __DROP__;
+  const frame = document.createElement('iframe');
+  frame.id = 'androidFrame';
+  frame.style.cssText = 'position: fixed; left: 0; top: 0; z-index: 9; border: 0; background: #fff;'
+    + ' width: __WIDTH__px; height: __HEIGHT__px';
+  document.body.append(frame);
+  const seen = window.__android = { calls: 0, dropped: [], state: null };
+  return await new Promise((resolve) => {
+    const until = Date.now() + 8000;
+    const tick = new MessageChannel();
+    tick.port1.onmessage = () => {
+      let w = null;
+      try {
+        w = frame.contentWindow;
+        const doc = w.document;
+        if (doc.URL !== target || !doc.documentElement || !('browser' in w)) w = null;
+      } catch (e) {
+        w = null;
+      }
+      if (w) {
+        const api = w.browser;
+        Object.defineProperty(api.runtime, 'getPlatformInfo', {
+          configurable: true, writable: true,
+          value: () => {
+            seen.calls++;
+            return w.Promise.resolve(w.JSON.parse('{"os": "android", "arch": "arm"}'));
+          },
+        });
+        for (const name of drop) delete api[name];
+        seen.dropped = drop.filter((name) => !(name in api));
+        seen.state = w.document.readyState;
+        resolve(seen);
+      } else if (Date.now() > until) {
+        seen.state = 'timed out';
+        resolve(seen);
+      } else {
+        tick.port2.postMessage(0);
+      }
+    };
+    frame.src = target;
+    tick.port2.postMessage(0);
+  });
+"""
+
+
+def android_frame(fx, path, width=412, height=780, drop=("menus", "commands")):
+    """Open an extension page the way Firefox for Android runs it (ANDROID_FRAME_JS), in a frame of a fresh
+    settings page in the second window. Returns what the stand-in found when it went in: the frame's
+    readyState then ("loading") and the APIs it took away."""
+    fx.to_ext()
+    fx.d.get(f"{EXT}/options/options.html")
+    code = (ANDROID_FRAME_JS.replace("__PATH__", json.dumps(path)).replace("__DROP__", json.dumps(list(drop)))
+            .replace("__WIDTH__", str(width)).replace("__HEIGHT__", str(height)))
+    got = fx.api(code)
+    return got if isinstance(got, dict) else {"error": got}
+
+
+def in_frame(fx, body):
+    """Run JS on the page in android_frame's frame: `w` is its window, `doc` its document, `frame` the
+    frame itself and `seen` what the stand-in noted."""
+    return fx.api("const frame = document.getElementById('androidFrame'); const w = frame.contentWindow;"
+                  " const doc = w.document; const seen = window.__android;" + body)
+
+
+# The popup's layout in the frame: does anything stick out sideways, is the gear on screen, is any of the
+# three buttons' labels cut off, and how tall is the preview.
+PHONE_LAYOUT_JS = """
+  const root = doc.documentElement;
+  const gear = doc.getElementById('btnOptions').getBoundingClientRect();
+  const cut = [...doc.querySelectorAll('.actions button')].filter((b) => {
+    const r = doc.createRange();
+    r.selectNodeContents(b);
+    const text = r.getBoundingClientRect();
+    const own = b.getBoundingClientRect();
+    return text.left < own.left - 0.5 || text.right > own.right + 0.5;
+  }).map((b) => b.textContent);
+  return {
+    width: frame.clientWidth, sideways: w.scrollMaxX, cut,
+    gear: [gear.left, gear.right, gear.width, gear.height].map(Math.round),
+    inside: gear.left >= 0 && gear.right <= root.clientWidth,
+    preview: Math.round(doc.getElementById('preview').getBoundingClientRect().height),
+  };"""
+
+
+def session_android(unpacked, srv):
+    """Firefox for Android, as far as desktop Firefox can show it: the settings page and the popup each run
+    in a frame at phone size whose getPlatformInfo answers "android", without the right-click menu and the
+    shortcuts, from before the page's own scripts start (ANDROID_FRAME_JS). Saving images next to the note
+    is switched on with the downloads permission, as a desktop user may have it: Android must not use it."""
+    fx = Fx(unpacked, hosts=[OTHER_HOST], prefs={"security.notification_enable_delay": 0})
+    d = fx.d
+    plain = expected("pictures.md")
+    note = GALLERY + ".md"
+    try:
+        bss = json.loads((unpacked / "manifest.json").read_text(encoding="utf-8")).get("browser_specific_settings", {})
+        check("manifest: for Firefox for Android 142 and later, as well as desktop",
+              bss.get("gecko_android") == {"strict_min_version": "142.0"}
+              and (bss.get("gecko") or {}).get("strict_min_version") == "142.0", bss)
+
+        # ------------------------------------------------ set up: images next to the note, allowed for real
+        fx.to_ext()
+        wait(lambda: d.find_element(By.ID, "saveEg").text != "", 5)
+        d.find_element(By.ID, "saveImages").click()
+        wait(lambda: fx.permission_prompt(), 8)
+        fx.answer_permission(True)
+        check("set up: saving images is on, with the downloads permission",
+              wait(lambda: fx.api("return (await ExcerptSettings.load()).saveImages === true"
+                                  " && await browser.permissions.contains({permissions: ['downloads']});") is True, 5) is True)
+
+        # ------------------------------------------------ the background: no downloads on Android
+        gate = fx.api("""
+          const bg = await browser.runtime.getBackgroundPage();
+          const desktop = await bg.mayDownload();
+          const real = bg.isAndroid;
+          bg.isAndroid = () => Promise.resolve(true);
+          try {
+            return { desktop, android: await bg.mayDownload(),
+                     save: await bg.saveNote({ fileName: 'Android.md', text: 'x', images: [] }) };
+          } finally {
+            bg.isAndroid = real;
+          }""")
+        gate = gate if isinstance(gate, dict) else {"error": gate}
+        check("background: on Android it never uses Firefox's downloads, so the popup saves the plain way",
+              gate.get("desktop") is True and gate.get("android") is False
+              and gate.get("save") == {"ok": False, "error": "no-permission"} and tree(fx) == [], (gate, tree(fx)))
+
+        # ------------------------------------------------ the settings page
+        stub = android_frame(fx, "/options/options.html")
+        wait(lambda: in_frame(fx, "const e = doc.getElementById('saveEg');"
+                                  " return !!e && e.textContent !== '' && doc.getElementById('filesCard').hidden;") is True, 6)
+        got = in_frame(fx, """
+          const shown = (id) => w.getComputedStyle(doc.getElementById(id)).display !== 'none';
+          return {
+            calls: seen.calls, dropped: seen.dropped,
+            files: shown('filesCard'), quick: shown('quickCard'), obsidian: shown('obsidianCard'),
+            ask: doc.getElementById('obsidianAsk').textContent,
+            fallback: w.ExcerptSettings.obsidianUrl('A b.md', {}, undefined, true),
+          };""")
+        got = got if isinstance(got, dict) else {"error": got}
+        check("settings on Android: the stand-in was in place before the page's own scripts asked",
+              (got.get("calls") or 0) >= 1 and got.get("dropped") == ["menus", "commands"], (stub, got.get("calls"), got.get("dropped")))
+        check("settings on Android: no Saved files card, since Firefox for Android can not save the pictures",
+              got.get("files") is False, got)
+        check("settings on Android: no card for the right-click menu and the shortcut, which Android does not have",
+              got.get("quick") is False, got)
+        check("settings on Android: the Obsidian card says the app has to be installed",
+              got.get("obsidian") is True and got.get("ask") == ANDROID_OBSIDIAN_ASK, got.get("ask"))
+        check("on Android the note's fallback line says how to paste on a phone",
+              got.get("fallback") == "obsidian://new?name=A%20b&clipboard&content=" + encode(ANDROID_FALLBACK), got.get("fallback"))
+
+        # ------------------------------------------------ the popup, on a page with pictures
+        fx.open(srv.url("pictures.html"))
+        grant(fx)
+        tab = fx.page_tab_id()
+        stub = android_frame(fx, f"/popup/popup.html?tab={tab}")
+        ready = wait(lambda: in_frame(fx, "const c = doc.getElementById('copy');"
+                                          " return !!c && !c.disabled && doc.getElementById('linkText').textContent !== '';") is True, 10)
+        got = in_frame(fx, """
+          const shown = (id) => w.getComputedStyle(doc.getElementById(id)).display !== 'none';
+          return {
+            calls: seen.calls, dropped: seen.dropped,
+            preview: doc.getElementById('preview').value,
+            selectionOff: doc.querySelector('#mode [data-mode="selection"]').disabled,
+            selectionHint: shown('selectionHint') ? doc.getElementById('selectionHint').textContent : null,
+            shortcutHint: shown('hint'),
+            note: doc.getElementById('obsidianNote').textContent,
+          };""")
+        got = got if isinstance(got, dict) else {"error": got}
+        check("popup on Android: the stand-in was in place before the page's own scripts asked",
+              ready is True and (got.get("calls") or 0) >= 1 and got.get("dropped") == ["menus", "commands"],
+              (stub, ready, got.get("calls"), got.get("dropped")))
+        same("popup on Android: the clip is the same as on desktop", got.get("preview"), plain)
+        check("popup on Android: with nothing selected, a line says how to select on a touch screen",
+              got.get("selectionOff") is True and got.get("selectionHint") == ANDROID_SELECTION_HINT, got.get("selectionHint"))
+        check("popup on Android: no line about the right-click menu and the shortcut", got.get("shortcutHint") is False, got.get("shortcutHint"))
+        check("popup on Android: the note shown after Send to Obsidian says to install the Obsidian app",
+              got.get("note") == ANDROID_OBSIDIAN_NOTE, got.get("note"))
+
+        # ---- the layout at phone widths (the desktop popup is 460px wide and keeps its own)
+        wide = in_frame(fx, PHONE_LAYOUT_JS)
+        wide = wide if isinstance(wide, dict) else {"error": wide}
+        check("popup on a 412px phone: nothing sticks out sideways, the gear is on screen, the buttons show their whole labels",
+              wide.get("width") == 412 and wide.get("sideways") == 0 and wide.get("inside") is True and wide.get("cut") == [], wide)
+        check("popup on a phone: the gear is big enough for a finger", (wide.get("gear") or [0, 0, 0, 0])[2:] == [40, 40], wide.get("gear"))
+        check("popup on a phone: the preview gets the room the screen has", (wide.get("preview") or 0) > 300, wide.get("preview"))
+        in_frame(fx, "frame.style.width = '360px'; return frame.clientWidth;")
+        time.sleep(0.3)
+        narrow = in_frame(fx, PHONE_LAYOUT_JS)
+        narrow = narrow if isinstance(narrow, dict) else {"error": narrow}
+        check("popup on a 360px phone: nothing sticks out sideways either, and the labels are whole",
+              narrow.get("width") == 360 and narrow.get("sideways") == 0 and narrow.get("inside") is True and narrow.get("cut") == [], narrow)
+        in_frame(fx, "frame.style.width = '412px'; return frame.clientWidth;")
+        time.sleep(0.3)
+
+        # ---- Save: the plain way, with no "Saving..." and no claim that the file is saved already
+        clear_downloads(fx)
+        mark = len(srv.pictures)
+        in_frame(fx, """
+          const save = doc.getElementById('save');
+          seen.labels = [];
+          new w.MutationObserver(() => seen.labels.push(save.textContent))
+            .observe(save, { childList: true, characterData: true, subtree: true });
+          save.click();
+          return true;""")
+        same("popup on Android: Save writes the note alone, its pictures stay on the web", fx.saved(note, 10), plain)
+        said = wait(lambda: in_frame(fx, "return doc.getElementById('toast').textContent;") == f"Firefox asks to download {note}", 4)
+        after = in_frame(fx, "return { toast: doc.getElementById('toast').textContent, labels: seen.labels,"
+                             " button: doc.getElementById('save').textContent };")
+        after = after if isinstance(after, dict) else {"error": after}
+        check("popup on Android: it says Firefox asks to download the file, and the button never says Saving or Saved",
+              said is True and after.get("labels") == [] and after.get("button") == "Save .md file", after)
+        check("popup on Android: no pictures folder, and Firefox's downloads fetched no picture",
+              tree(fx) == [note] and not fetched(srv, mark), (tree(fx), fetched(srv, mark)))
+
+        # ---- Send to Obsidian: the message is caught before the background would hand the address to
+        # Firefox, and the clipboard is a stand-in that takes the text (a test click is not a user's)
+        in_frame(fx, """
+          seen.sent = [];
+          const send = w.browser.runtime.sendMessage;
+          w.browser.runtime.sendMessage = (msg) => {
+            if (msg && msg.type === 'excerpt:obsidian') {
+              seen.sent.push(msg.url);
+              return w.Promise.resolve(w.JSON.parse('{"ok": true}'));
+            }
+            return send(msg);
+          };
+          Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: { writeText: () => w.Promise.resolve() } });
+          doc.getElementById('obsidian').click();
+          return true;""")
+        sent = wait(lambda: (lambda s: s if isinstance(s, list) and s else None)(in_frame(fx, "return seen.sent;")), 5)
+        shown = in_frame(fx, "const n = doc.getElementById('obsidianNote');"
+                             " return w.getComputedStyle(n).display !== 'none' ? n.textContent : null;")
+        check("popup on Android: Send to Obsidian puts the phone's fallback line in the address",
+              sent == [f"obsidian://new?name={encode(GALLERY)}&clipboard&content={encode(ANDROID_FALLBACK)}"], sent)
+        check("popup on Android: then shows the note about the Obsidian app", shown == ANDROID_OBSIDIAN_NOTE, shown)
+
+        # ---- the same popup on desktop, for comparison
+        fx.popup()
+        check("the same popup on desktop: no Android line, and the desktop note",
+              not d.find_element(By.ID, "selectionHint").is_displayed()
+              and d.find_element(By.ID, "obsidianNote").get_attribute("textContent").startswith(
+                  "Handed to Obsidian, and the clip is on your clipboard. Nothing opened? Obsidian needs to be installed"),
+              d.find_element(By.ID, "obsidianNote").get_attribute("textContent"))
+    finally:
+        fx.quit()
+
+
 SESSIONS = {"main": session_main, "ask": session_ask, "idle": session_idle, "obsidian": session_obsidian,
-            "link": session_link, "images": session_images}
+            "link": session_link, "images": session_images, "android": session_android}
 
 
 def check_more_addons(api):

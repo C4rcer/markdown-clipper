@@ -11,6 +11,11 @@ const EXAMPLE_TITLE = "How Tidal Clocks Work";
 let saveTimer = 0;
 const textTimers = {};
 
+// Firefox for Android? Asked once. Desktop Firefox answers win, mac, linux or openbsd.
+const platform = browser.runtime.getPlatformInfo().then((info) => info.os === "android", () => false);
+const ANDROID_OBSIDIAN_ASK = "The Obsidian app needs to be installed on this device. "
+  + "Firefox may ask to open it when you go back to the page you clipped.";
+
 function showObsidianExample(settings) {
   const folder = settings.obsidianFolder;
   const where = folder ? `the folder ${folder}` : "Obsidian's default location for new notes";
@@ -164,5 +169,15 @@ if (browser.commands) {
     if (link && link.shortcut) $("linkShortcut").textContent = link.shortcut;
   }, () => {});
 }
+// Firefox for Android has no right-click menu and no shortcuts for add-ons.
+if (!browser.menus && !browser.commands) $("quickCard").hidden = true;
+
+// On Android the pictures can not be saved (an add-on's download gets no answer there), and
+// Obsidian is an app that has to be installed.
+platform.then((android) => {
+  if (!android) return;
+  $("filesCard").hidden = true;
+  $("obsidianAsk").textContent = ANDROID_OBSIDIAN_ASK;
+});
 
 load();

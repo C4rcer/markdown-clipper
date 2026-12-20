@@ -64,7 +64,7 @@
       </div>
       <label class="check"><input type="checkbox" id="obsidianOpen"> Open the new note in Obsidian</label>
       <p class="muted" id="obsidianEg"></p>
-      <p class="muted">The first time, Firefox asks whether Excerpt may open Obsidian. Tick "Always allow" and it will not ask again. Obsidian needs to be installed and started once, so Firefox knows it.</p>
+      <p class="muted" id="obsidianAsk">The first time, Firefox asks whether Excerpt may open Obsidian. Tick "Always allow" and it will not ask again. Obsidian needs to be installed and started once, so Firefox knows it.</p>
     </section>
 
     <section class="card-block" id="filesCard">
@@ -80,7 +80,7 @@
       <p class="muted">Firefox asks once whether Excerpt may download files: that is how the pictures are fetched. Notes saved this way always go to your downloads folder, because Firefox can not ask where to put a group of files. A folder you name here is made inside it.</p>
     </section>
 
-    <section class="card-block">
+    <section class="card-block" id="quickCard">
       <h2>Right-click menu and shortcut</h2>
       <p class="muted">Right-click a page or a selection and choose "Clip ... as Markdown", or press <kbd id="shortcut">not set</kbd>. With text selected, the shortcut clips the selection; otherwise the article.</p>
       <div class="choices" role="radiogroup" aria-label="What the menu and the shortcut do">
@@ -94,7 +94,7 @@
 
     <section class="card-block">
       <h2>Privacy</h2>
-      <p class="muted">Excerpt reads a page only when you click its button, its menu entry or its shortcut there. The conversion happens inside Firefox on your device. Nothing is sent anywhere: no ads, no analytics, no account. Images stay where they are and the Markdown only links to them, unless you turn on "Save a clip's images next to the note": then Firefox downloads each picture from its own site, as it does when you save a picture yourself.</p>
+      <p class="muted">Excerpt reads a page only when you ask it to there: with its button, its right-click menu entry or its shortcut, or on Android from Firefox's menu, Extensions, Excerpt. The conversion happens inside Firefox on your device. Nothing is sent anywhere: no ads, no analytics, no account. Images stay where they are and the Markdown only links to them, unless you turn on "Save a clip's images next to the note" (desktop only): then Firefox downloads each picture from its own site, as it does when you save a picture yourself.</p>
     </section>
 
     <section class="card-block">

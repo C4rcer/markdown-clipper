@@ -137,9 +137,22 @@ const IMAGES_AT_ONCE = 6;
 const IMAGES_TIME = 15000; // ms for all the pictures of one note; what has not arrived by then keeps its web address
 const NOTE_TIME = 10000;
 
-/** May Excerpt download files? The user allows that on the settings page and can take it back in Firefox. */
+// Firefox for Android? Asked once, when first needed. Desktop Firefox answers win, mac, linux or openbsd.
+let androidAnswer = null;
+
+function isAndroid() {
+  if (!androidAnswer) androidAnswer = browser.runtime.getPlatformInfo().then((info) => info.os === "android", () => false);
+  return androidAnswer;
+}
+
+/**
+ * May Excerpt download files? The user allows that on the settings page and can take it back in Firefox.
+ * Never on Firefox for Android: an add-on's download never gets an answer there, so a note would never
+ * be saved. When it says no, Save writes the note alone, the usual way.
+ */
 async function mayDownload() {
   try {
+    if (await isAndroid()) return false;
     return !!browser.downloads && await browser.permissions.contains({ permissions: ["downloads"] });
   } catch {
     return false;

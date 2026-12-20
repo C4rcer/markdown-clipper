@@ -15,7 +15,8 @@ body { margin: 0; width: 460px; background: var(--bg); color: var(--fg); font: 1
 header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
 .brand { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; margin-right: auto; }
 .icon-btn { border: 1px solid var(--border); background: transparent; color: var(--fg); border-radius: 8px; width: 28px; height: 28px; cursor: pointer; font-size: 15px; flex: none; }
-.icon-btn:hover { background: var(--bg2); }
+/* Hover only where there is a mouse: on a touch screen it would stay on after a tap. */
+@media (hover: hover) { .icon-btn:hover { background: var(--bg2); } }
 main { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 button, textarea, input { font: inherit; }
 button:focus-visible, a:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -45,14 +46,16 @@ button:focus-visible, a:focus-visible, textarea:focus-visible, input:focus-visib
 }
 .primary { border: 0; background: var(--accent); color: var(--accent-fg); }
 .secondary { border: 1px solid var(--border); background: var(--bg); color: var(--fg); }
-.primary:hover { filter: brightness(1.08); }
-.secondary:hover { border-color: var(--accent); }
+@media (hover: hover) {
+  .primary:hover { filter: brightness(1.08); }
+  .secondary:hover { border-color: var(--accent); }
+}
 .primary:disabled, .secondary:disabled { opacity: .5; cursor: default; filter: none; }
 /* The page as a Markdown link, on one line, with its own small copy button. */
 .link-row { margin-top: -2px; min-height: 18px; }
 #linkText { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
 .copy-link { flex: none; padding: 0; border: 0; background: none; color: var(--accent); font-size: 12px; font-weight: 650; cursor: pointer; text-decoration: underline; white-space: nowrap; }
-.copy-link:hover { filter: brightness(1.15); }
+@media (hover: hover) { .copy-link:hover { filter: brightness(1.15); } }
 .copy-link:disabled { color: var(--muted); cursor: default; text-decoration: none; filter: none; }
 /* Firefox shows 600px of a popup. With an error, after Send to Obsidian, or with the thank-you card,
    the line about the right-click menu makes room. */
@@ -68,3 +71,23 @@ kbd { display: inline-block; padding: 0 6px; border: 1px solid var(--border); bo
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
 #toast.bad { color: #ffb4ab; }
 @media (prefers-reduced-motion: reduce) { #toast { transition: none; } }
+
+/* Firefox for Android shows the popup full screen, as wide as the phone. On a computer the popup is
+   460px wide, so none of this applies there. The settings page loads this file too: the bigger
+   controls and the taller preview are for the popup only. */
+/* Firefox for Android shows the popup full screen (popup.js sets the class there only). A computer's toolbar
+   panel takes its width from the body, so this must never depend on the panel's own width. */
+html.android body { width: auto; }
+@media (max-width: 459px) {
+  body { width: auto; }
+  .primary, .secondary { white-space: normal; }
+  /* Room for a finger, and a mode row that wraps on a narrow phone instead of sticking out. */
+  body:not(.options) .row:has(#mode) { flex-wrap: wrap; }
+  body:not(.options) .seg button { padding: 10px 12px; }
+  body:not(.options) .check { min-height: 40px; }
+  body:not(.options) .copy-link { padding: 10px 0; }
+  body:not(.options) .icon-btn { width: 40px; height: 40px; }
+  body:not(.options) header .support-pill { padding: 8px 12px; }
+  /* The preview gets the rest of the screen. */
+  body:not(.options) #preview { height: max(300px, calc(100dvh - 340px)); }
+}

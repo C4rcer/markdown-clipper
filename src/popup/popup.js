@@ -8,6 +8,14 @@ const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const forcedTab = params.has("tab") ? Number(params.get("tab")) : null;
 
+// Firefox for Android opens Excerpt from Firefox's menu, Extensions, Excerpt. It has no downloads for
+// add-ons, Obsidian there is an app, and a finger gets no tooltips. Asked once, before the first clip:
+// desktop Firefox answers win, mac, linux or openbsd.
+const platform = browser.runtime.getPlatformInfo().then((info) => info.os === "android", () => false);
+let android = false;
+const ANDROID_OBSIDIAN_NOTE = "Handed to Obsidian, and the clip is on your clipboard. Nothing opened? Install the Obsidian app. "
+  + "Firefox may ask to open it when you go back to the page.";
+
 const MODES = ["article", "page", "selection"];
 let tabId = forcedTab;
 let mode = "auto"; // what the preview shows; "auto" until the first clip comes back
@@ -49,6 +57,8 @@ function render(hasSelection) {
       b.title = hasSelection ? "Only the text you selected on the page" : "Select some text on the page first";
     }
   }
+  // A finger gets no tooltip: on Android a line says how to clip part of the page.
+  $("selectionHint").hidden = !android || !$("mode").querySelector('[data-mode="selection"]').disabled || !$("error").hidden;
   $("preview").readOnly = !ready;
   $("copy").disabled = !ready;
   $("save").disabled = !ready || saving;
@@ -141,8 +151,13 @@ function savePlain(text) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
-  flash($("save"), "✓ Saved");
-  toast("✓ Saved " + fileName);
+  if (android) {
+    // Firefox for Android asks first, over the popup: nothing is saved yet.
+    toast("Firefox asks to download " + fileName);
+  } else {
+    flash($("save"), "✓ Saved");
+    toast("✓ Saved " + fileName);
+  }
   done();
 }
 
@@ -157,7 +172,8 @@ async function save() {
   const text = $("preview").value;
   let withImages = false;
   try {
-    withImages = (await Settings.load()).saveImages && await browser.permissions.contains({ permissions: ["downloads"] });
+    // Never on Android: an add-on's download gets no answer there (mayDownload in background.js).
+    withImages = !android && (await Settings.load()).saveImages && await browser.permissions.contains({ permissions: ["downloads"] });
   } catch {
     withImages = false;
   }
@@ -233,7 +249,7 @@ async function sendToObsidian() {
     onClipboard = false; // then the text goes in the address itself
   }
   const settings = await Settings.load();
-  const url = Settings.obsidianUrl(fileName, settings, onClipboard ? undefined : text);
+  const url = Settings.obsidianUrl(fileName, settings, onClipboard ? undefined : text, android);
   let res = null;
   try {
     res = await browser.runtime.sendMessage({ type: "excerpt:obsidian", tabId, url });
@@ -300,6 +316,10 @@ if (browser.commands) {
 
 (async () => {
   const settings = await Settings.load();
+  android = await platform;
+  // Firefox for Android shows the popup full screen: it may fill the width there (popup.css).
+  document.documentElement.classList.toggle("android", android);
+  if (android) $("obsidianNote").textContent = ANDROID_OBSIDIAN_NOTE;
   $("frontMatter").checked = settings.frontMatter;
   render();
   await clip("auto");

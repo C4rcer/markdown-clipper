@@ -1,6 +1,6 @@
 # Excerpt: Markdown Web Clipper
 
-Firefox add-on (desktop) that turns the article you are reading, or just the
+Firefox add-on (desktop and Android) that turns the article you are reading, or just the
 text you selected, into clean Markdown. Copy it, save it as a `.md` file or
 send it to Obsidian as a new note, with optional front matter so clips arrive
 as notes with properties. It can save a clip's pictures next to the note, and
@@ -17,7 +17,7 @@ Separate from YouTube/Twitch Enhancer on purpose: YTE only runs on youtube.com
 and twitch.tv and has no clipping or Markdown features, and a clipper has to
 work on every site.
 
-Desktop only: see [Android](#android).
+Also on Firefox for Android since 0.3.0, as the popup: see [Android](#android).
 
 ## Features
 
@@ -292,18 +292,33 @@ context, so nothing it parses can run or load.
 
 ## Android
 
-Not listed for Firefox for Android in 0.1.0, and the manifest has no
-`gecko_android` block:
+Listed for Firefox for Android since 0.3.0 (`gecko_android` in the manifest).
+There Excerpt is its popup:
 
-- MDN's compatibility data (@mdn/browser-compat-data 8.1.8): `menus` and
-  `commands` do not exist on Firefox for Android, so the right-click entries
-  and the shortcut can not exist there. The popup, `scripting` and `activeTab`
-  do exist.
-- Copy and save from the popup might work there, but there was no Android
-  device or emulator on the build machine, so it could not be tested. Blob
-  downloads from extension pages in particular need a real check.
-- 0.2.0 changes nothing here: the link shortcut and the link menu entry need
-  `commands` and `menus` again.
+- The popup opens from Firefox's menu, Extensions, Excerpt, and fills the
+  screen (`html.android` in `popup.css`; on a computer the panel stays 460 px).
+  A selection made before opening the menu is still there, and the popup
+  switches to Selection as it does on a computer. A finger gets no tooltip, so
+  a line under the modes says how to clip part of the page.
+- `menus` and `commands` do not exist on Firefox for Android, so there are no
+  right-click entries and no shortcuts, and the settings page hides their card.
+- Copy works. Save clicks a blob link as on a computer; Firefox for Android
+  asks "Download file?" over the popup, so the popup says "Firefox asks to
+  download ..." instead of "Saved".
+- No pictures next to the note: `downloads.download` from an add-on never gets
+  an answer there, so `mayDownload` says no on Android, Save writes the note
+  alone, and the settings page hides that card.
+- Send to Obsidian needs the Obsidian app on the device; the popup and the
+  settings page say so on Android.
+
+Tested by hand on the Android emulator (Android 16, x86_64) with Firefox for
+Android 162.0, with a debug copy under its own gecko id, driven over adb and
+Firefox's remote debugging protocol: the popup and the settings page at 360 dp
+without sideways scrolling, Copy (pasted back and compared), Save (the file in
+Downloads is the same as `tests/expected/article.md`), a long-press selection
+clipped as Selection, and Send to Obsidian without the app (the note shows,
+nothing opens, the page stays as it was). Send to Obsidian with the Obsidian
+app installed was not tested: the emulator has no Play Store.
 
 ## Layout
 
@@ -340,8 +355,8 @@ typing a folder can not lose the folder.
 ```powershell
 python tools/release.py lint                 # build + web-ext lint the zip (0 errors, 2 library warnings, 0 notices)
 python -m pip install selenium pillow        # once, ideally in a venv, for the tests
-python tests/e2e_firefox.py                  # 281 checks in headless Firefox, about 2.5 min
-python tests/e2e_firefox.py main             # one session only: main ask idle obsidian link images
+python tests/e2e_firefox.py                  # 307 checks in headless Firefox, about 2.5 min
+python tests/e2e_firefox.py main             # one session only: main ask idle obsidian link images android
 python tests/screenshots.py                  # regenerate store screenshots
 ```
 
@@ -379,7 +394,20 @@ and one that is served only with the right `Referer`, every saved file compared
 byte for byte, a second save that must not overwrite the first, an edited
 preview, a folder setting, the menu and the shortcut, a picture that stalls
 (the note is written after 15 seconds without it), and the permission taken
-back in Firefox's own settings.
+back in Firefox's own settings. The real toolbar panel stays 460 px wide.
+
+The `android` session opens the popup and the settings page in a frame at
+phone size whose `runtime.getPlatformInfo` answers "android" (the stand-in is
+in place before the page's own scripts ask), without the right-click menu and
+the shortcut: no card for those and no saved-files card on the settings page,
+the Obsidian card's line about the app, the hint for selecting on a touch
+screen, Save with "Firefox asks to download" and never through `downloads`
+(also from the background, with the permission granted), Send to Obsidian
+with the phone's fallback line and the note about the app, nothing sticking
+out sideways at 412 and 360 px, and the desktop popup unchanged. The rest of
+Android was checked by hand on the emulator: see [Android](#android).
+
+Result on Firefox 147 (2026-12-15, version 0.3.0): 307 of 307.
 
 Manual: `about:debugging#/runtime/this-firefox` → Load Temporary Add-on → `src/manifest.json`.
 
@@ -414,9 +442,13 @@ upload about 3 more hours.
 description and new screenshots 1 and 2. AMO's own validation: 0 errors, the
 same 2 Readability warnings, 0 notices.
 
-0.2.0 (Copy page link, images next to the note) is built and tested but not
-submitted. It adds one optional permission (`downloads`) and one shortcut
-(`Alt+Shift+L`), so the listing's permission paragraph changes with it.
+0.2.0 (Copy page link, images next to the note) was submitted on 2026-12-13
+with the new listing text in ten languages. It added one optional permission
+(`downloads`) and one shortcut (`Alt+Shift+L`).
+
+0.3.0 (Firefox for Android) is built and tested but not submitted yet. It adds
+no permission; the listing's compatibility, its Android line and its
+permission paragraph change with it.
 
 ```powershell
 python tools/release.py status                              # review state
